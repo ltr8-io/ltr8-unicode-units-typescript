@@ -235,8 +235,10 @@ export function codePointAt(text: string, index: number, to: number = stringLeng
  * @throws RangeError if `index` is not an integer after `from` and at most the end of the text,
  *   or `from` is below 0
  */
-export function codePointBefore(text: string, ...args: StepBack): number {
-  const [from, index] = startAndIndex(args);
+export function codePointBefore(text: string, ...args: StepBack): number;
+export function codePointBefore(text: string, first: number, second?: number): number {
+  const from = second === undefined ? 0 : first;
+  const index = second ?? first;
   checkStep(text, from, index);
   if (index === from) {
     throw new RangeError(`the UTF-16 index ${String(index)} is not after ${String(from)}`);
@@ -274,23 +276,19 @@ export function nextCodePointIndex(
  * @throws TypeError if `text` is not a string
  * @throws RangeError as {@link codePointBefore} does
  */
-export function previousCodePointIndex(text: string, ...args: StepBack): number {
-  const [from, index] = startAndIndex(args);
+export function previousCodePointIndex(text: string, ...args: StepBack): number;
+export function previousCodePointIndex(text: string, first: number, second?: number): number {
+  const from = second === undefined ? 0 : first;
+  const index = second ?? first;
   return index - (codePointBefore(text, from, index) > 0xffff ? 2 : 1);
 }
 
-/** A backward step's arguments: an index, or the range's start and then the index. */
-type StepBack = readonly [index: number] | readonly [from: number, index: number];
-
-/** The start and the index of a backward step's arguments, a caller outside the type checker's. */
-function startAndIndex(args: readonly number[]): readonly [number, number] {
-  if (args.length !== 1 && args.length !== 2) {
-    throw new RangeError('expected an index, or from and an index');
-  }
-  return args.length === 1
-    ? [0, args[0] ?? Number.NaN]
-    : [args[0] ?? Number.NaN, args[1] ?? Number.NaN];
-}
+/**
+ * A backward step's arguments: an index, or the range's start and then the index. The two forms
+ * are one public signature, and the implementation takes plain parameters, so that a loop stepping
+ * back through a text makes no array a step.
+ */
+type StepBack = [index: number] | [from: number, index: number];
 
 /** Refuses what a step cannot read: a text that is no string, and a range that is none of it. */
 function checkStep(text: string, from: number, to: number): void {

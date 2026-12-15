@@ -113,8 +113,7 @@ describe('reading and stepping by code points', () => {
       ...args: number[]
     ) => number;
     for (const step of [loose, looseIndex]) {
-      expect(() => step(TEXT)).toThrow('expected an index, or from and an index');
-      expect(() => step(TEXT, 0, 1, 2)).toThrow('expected an index, or from and an index');
+      expect(() => step(TEXT)).toThrow(RangeError);
     }
   });
 
