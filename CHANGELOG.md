@@ -1,6 +1,6 @@
 # Changelog
 
-What each version of `ltr8-unicode-text-typescript` changed. The versions are the project's, the
+What each version of `ltr8-unicode-units-typescript` changed. The versions are the project's, the
 same in every port.
 
 ## Unreleased
