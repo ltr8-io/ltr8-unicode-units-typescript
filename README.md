@@ -122,7 +122,8 @@ A function that reads a text also reads a range of a larger one, `from` included
 excluded, without copying it. A bound or a conversion takes the range before its limit or index,
 `isLongerThanCodePoints(text, from, to, max)` and `codePointIndex(text, from, to, index)`, and
 a step the side it reads towards, `codePointAt(text, index, to)` and
-`codePointBefore(text, index, from)`, so that a pair is judged within the range.
+`codePointBefore(text, from, index)`, so that a pair is judged within the range: each argument
+stands where the range would put it, `from` before the index and `to` after it.
 
 ## The host's own
 
