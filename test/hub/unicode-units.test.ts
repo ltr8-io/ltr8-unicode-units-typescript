@@ -348,6 +348,6 @@ function judgeBothPaths(c: HubCase): readonly string[] {
 }
 
 /** The cases the suite holds at the commit `scripts/fetch-references.sh` pins, none skipped. */
-const COUNTS = { run: 9570, skipped: {} };
+const COUNTS = { run: 9670, skipped: {} };
 
 describeHubSuite(HUB, FORMATS, judgeBothPaths, COUNTS);
