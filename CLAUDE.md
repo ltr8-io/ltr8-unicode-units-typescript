@@ -2,7 +2,7 @@
 
 A TypeScript library for a text's length and bounds in code points, UTF-8 octets and UTF-16 units,
 UTF-8 judged and decoded without substitution, positions converted between a string's index and
-code points, and refused text quoted by one rule. It depends on nothing.
+code points, and untrusted text quoted by one rule. It depends on nothing.
 
 `README.md` is the account a consumer reads.
 
