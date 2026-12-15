@@ -2,12 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   asksJudgement,
   fileText,
   type Format,
+  requireHubCases,
   type HubCase,
   type Json,
   judgeOptions,
@@ -97,5 +98,24 @@ describe('options that are refused', () => {
       'makes made one, expected a refusal of the options',
       'breaks threw TypeError: is no function, expected a refusal of the options',
     ]);
+  });
+});
+
+describe('a hub that is not found', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('fails, saying where it was looked for, whatever the environment', () => {
+    const nowhere = join(tmpdir(), 'ltr8-no-such-hub');
+    vi.stubEnv('LTR8_HUB_UNICODE_UNITS', nowhere);
+    vi.stubEnv('LTR8_REQUIRE_HUB_VECTORS', '');
+    expect(() => requireHubCases('ltr8-unicode-units')).toThrow(
+      new Error(
+        `ltr8-unicode-units's suite is not at ${join(nowhere, 'conformance', 'cases')}: ` +
+          "run scripts/fetch-references.sh, or set LTR8_HUB_UNICODE_UNITS to the hub's " +
+          'checkout, or LTR8_HUBS to the directory holding the hubs',
+      ),
+    );
   });
 });

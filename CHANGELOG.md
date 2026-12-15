@@ -1,12 +1,16 @@
 # Changelog
 
-What each version of `ltr8-unicode-units-typescript` changed. The versions are the project's, the
-same in every port.
+What each version of `@ltr8/unicode-units` changed. The versions are the project's, the same in
+every port.
 
 ## Unreleased
 
-The first release. It measures text in code points, UTF-8 octets and UTF-16 units, judges and
-decodes UTF-8 strictly, converts positions between those units, steps through a string by code
-points, names a code point, and quotes or escapes a refused text for a message. A refusal, and
-every error the library throws, holds nothing of the text it was given: a `Utf8SyntaxError` is
-built from its refusal alone, and says its reason, index and length.
+The first release.
+
+- Added: a text measured in code points, UTF-8 octets and UTF-16 units, its length and its
+  bounds; UTF-8 judged and decoded strictly, never replaced; positions converted between those
+  units; a string stepped through by code points; a code point named; and a text quoted or escaped
+  so that a message can carry it (ltr8-io/ltr8-unicode-units#7).
+- Added: a refusal, and every error the library throws, holds nothing of the text it was given: a
+  `Utf8SyntaxError` is built from its refusal alone, and says its reason, index and length
+  (ltr8-io/ltr8-unicode-units#22).

@@ -21,9 +21,6 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-/** Set in the environment, a hub that cannot be found fails where it would be skipped. */
-export const REQUIRE = 'LTR8_REQUIRE_HUB_VECTORS';
-
 /** The versions of the case format this reader reads. */
 export const VERSIONS: readonly number[] = [2];
 
@@ -256,6 +253,17 @@ export function hubCases(
       `run scripts/fetch-references.sh, or set ${variable} to the hub's checkout, or LTR8_HUBS ` +
       'to the directory holding the hubs',
   };
+}
+
+/**
+ * The hub's `conformance/cases/`, found as {@link hubCases} finds it.
+ *
+ * @throws Error where it is not found, saying where it was looked for
+ */
+export function requireHubCases(hub: string): string {
+  const where = hubCases(hub);
+  if ('missing' in where) throw new Error(where.missing);
+  return where.directory;
 }
 
 // ── reading a suite ─────────────────────────────────────────────────────────────────────────
@@ -882,8 +890,8 @@ export interface Counts {
  * The tests of a hub's suite: one for each file, every case of it judged by `judge`, and a last
  * one of the totals, which are `counts`, so that a case lost on its way to the judge fails. A case
  * marked by a capability in `declared` is skipped and counted; `own` is each capability of the
- * hub's own, as its README states what marks it. Where the hub is not found the tests are skipped,
- * saying where it was looked for, or fail where {@link REQUIRE} is set.
+ * hub's own, as its README states what marks it. Where the hub is not found its test fails,
+ * saying where it was looked for: a suite that is missing never reads green.
  */
 export function describeHubSuite(
   hub: string,
@@ -896,17 +904,11 @@ export function describeHubSuite(
 ): void {
   const where = hubCases(hub);
   if ('missing' in where) {
-    if (setting(REQUIRE) !== undefined) {
-      describe(`${hub}'s stated cases`, () => {
-        it('are found', () => {
-          throw new Error(`${where.missing}, which ${REQUIRE} requires`);
-        });
+    describe(`${hub}'s stated cases`, () => {
+      it('are found', () => {
+        requireHubCases(hub);
       });
-    } else {
-      describe.skip(`${hub}'s stated cases: ${where.missing}`, () => {
-        it('are skipped', () => undefined);
-      });
-    }
+    });
     return;
   }
   describe(`${hub}'s stated cases`, () => {

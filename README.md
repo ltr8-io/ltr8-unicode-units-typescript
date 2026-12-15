@@ -3,8 +3,8 @@
 `@ltr8/unicode-units` is a TypeScript library for measuring and judging text in Unicode's units:
 a text's length and its bounds in code points, UTF-8 octets and UTF-16 units; UTF-8 judged and
 decoded strictly, refused with a reason and a position and never replaced with U+FFFD; positions
-converted between a string's index and a count of code points; and a refused text quoted so that
-an error message can carry it safely.
+converted between a string's index and a count of code points; and a text quoted so that a
+message its caller writes can carry it safely.
 
 It is the TypeScript port of the ltr8-unicode-units project, one library in several languages,
 whose hub is [ltr8-io/ltr8-unicode-units](https://github.com/ltr8-io/ltr8-unicode-units). The
@@ -204,8 +204,12 @@ npm run smoke            # packs, installs into a throwaway project, imports it 
 
 ## Issues and contributions
 
-Every port of the project answers the same questions, and the same version number means the same
-answers in each.
+This library is the TypeScript port of the ltr8-unicode-units project, whose hub is
+[ltr8-io/ltr8-unicode-units](https://github.com/ltr8-io/ltr8-unicode-units). Every port answers
+the same questions alike, and the same version number means the same behaviour in each. The hub
+keeps the project's conformance suite, and this library's tests run every case of it at the hub
+commit `scripts/fetch-references.sh` pins. The project's documentation is published at
+https://ltr8.io.
 
 A problem with this library, or with the project, is reported at the hub's
 [issues](https://github.com/ltr8-io/ltr8-unicode-units/issues), whichever port it concerns. Pull
@@ -217,9 +221,10 @@ the policy in full.
 
 ## Origin
 
-`@ltr8/unicode-units` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose
-messages quote refused text and whose diagnostics state positions in code points. It knows
-nothing of TSON and is useful without it.
+`@ltr8/unicode-units` was written for [TSON](https://tson.io) (Typed Schema Object Notation),
+whose diagnostics state positions in code points, and developed inside its TypeScript
+implementation. It was moved out with its history because it knows nothing of TSON and is useful
+without it.
 
 ## Licence
 

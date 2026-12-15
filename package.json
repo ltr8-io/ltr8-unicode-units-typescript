@@ -9,7 +9,7 @@
     "email": "oobles@users.noreply.github.com",
     "url": "https://litterat.io/"
   },
-  "description": "Text measured in Unicode units: lengths and bounds in code points, UTF-8 and UTF-16, strict UTF-8, index conversion and safe quoting. Zero dependencies.",
+  "description": "Text measured in Unicode units: lengths and bounds in code points, UTF-8 and UTF-16, strict UTF-8, index conversion and safe quoting.",
   "keywords": [
     "unicode",
     "utf-8",
