@@ -45,7 +45,11 @@ export interface Utf8Refusal {
   readonly length: number;
 }
 
-/** Bytes that are not UTF-8: a `SyntaxError` carrying the refusal's reason, index and length. */
+/**
+ * Bytes that are not UTF-8: a `SyntaxError` carrying the refusal's reason, index and length, and
+ * nothing of the bytes. Its message is made of those three alone, so that it holds no byte of the
+ * input and is the same wherever the refusal is: a caller that would show the bytes has them.
+ */
 export class Utf8SyntaxError extends SyntaxError {
   readonly reason: Utf8Reason;
   /** The index of the first byte of the refused sequence. */
@@ -54,11 +58,11 @@ export class Utf8SyntaxError extends SyntaxError {
   readonly length: number;
 
   /**
-   * An error of `refusal`. Given the bytes it was found in, the message also says what was wrong
-   * with them; the message is for people, and only `reason`, `index` and `length` are contract.
+   * An error of `refusal`, whose message says the reason, the index and the length in words. The
+   * message is for people; only `reason`, `index` and `length` are contract.
    */
-  constructor(refusal: Utf8Refusal, octets?: Uint8Array) {
-    super(`not UTF-8: ${describe(refusal, octets)}`);
+  constructor(refusal: Utf8Refusal) {
+    super(`not UTF-8: ${describe(refusal)}`);
     this.name = 'Utf8SyntaxError';
     this.reason = refusal.reason;
     this.index = refusal.index;
@@ -186,8 +190,8 @@ export function utf8Index(octets: Uint8Array, ...args: readonly number[]): numbe
  * Why `octets` from `from` to `to` are not UTF-8, or `undefined` if they are: the refusal
  * {@link decodeUtf8} and {@link checkUtf8} throw, answered as frozen data and making no error, so
  * a caller that wants the reason reads it without catching. Its `index` is into `octets`, and its
- * `length` is the refused sequence's maximal subpart. `new Utf8SyntaxError(refusal, octets)` is
- * the error a raising read throws for it, message included.
+ * `length` is the refused sequence's maximal subpart. `new Utf8SyntaxError(refusal)` is the error
+ * a raising read throws for it, message included.
  *
  * @throws TypeError if `octets` is not a `Uint8Array`
  * @throws RangeError if `from` and `to` are not a range of the bytes
@@ -225,7 +229,7 @@ export function isValidUtf8(
  */
 export function checkUtf8(octets: Uint8Array, from = 0, to: number = octetsLength(octets)): void {
   const refusal = utf8Refusal(octets, from, to);
-  if (refusal !== undefined) throw new Utf8SyntaxError(refusal, octets);
+  if (refusal !== undefined) throw new Utf8SyntaxError(refusal);
 }
 
 /**
@@ -244,7 +248,7 @@ export function decodeUtf8(
 ): string {
   checkOctets(octets, from, to);
   const text = decode(octets, from, to);
-  if (typeof text !== 'string') throw new Utf8SyntaxError(text, octets);
+  if (typeof text !== 'string') throw new Utf8SyntaxError(text);
   return text;
 }
 
@@ -424,37 +428,16 @@ function write(octets: Uint8Array, at: number, codePoint: number): number {
   return at + 4;
 }
 
-function describe({ reason, index, length }: Utf8Refusal, octets?: Uint8Array): string {
-  const lead = octets?.[index];
-  if (lead === undefined) {
-    return reason === 'INVALID_START'
-      ? `the byte at index ${String(index)} begins no sequence`
-      : reason === 'TRUNCATED'
-        ? `the bytes end inside the sequence at index ${String(index)}`
-        : `the sequence at index ${String(index)} is not continued at ${String(index + length)}`;
-  }
-  const at = `${hexByte(lead)} at index ${String(index)}`;
+/** A refusal in words, of its reason, its index and its length alone. */
+function describe({ reason, index, length }: Utf8Refusal): string {
+  const at = `index ${String(index)}`;
+  const bytes = length === 1 ? 'a byte' : `${String(length)} bytes`;
   switch (reason) {
     case 'INVALID_START':
-      if (lead < 0xc0) return `${at} continues a sequence, and none begins before it`;
-      if (lead < 0xc2) return `${at} can begin only an overlong form`;
-      if (lead < 0xf8) return `${at} can begin only a value past U+10FFFF`;
-      return `${at} is never in UTF-8`;
+      return `the byte at ${at} begins no sequence`;
+    case 'INVALID_CONTINUATION':
+      return `the sequence of ${bytes} at ${at} is not continued at index ${String(index + length)}`;
     case 'TRUNCATED':
-      return `${at} begins a sequence the bytes end inside`;
-    case 'INVALID_CONTINUATION': {
-      const next = octets?.[index + length] ?? 0;
-      if (length === 1 && (next & 0xc0) === 0x80) {
-        if (lead === 0xed) return `${at} begins a surrogate code point`;
-        if (lead === 0xf4) return `${at} begins a value past U+10FFFF`;
-        return `${at} begins an overlong form`;
-      }
-      const where = `${hexByte(next)} at index ${String(index + length)}`;
-      return `${at} begins a sequence that ${where} does not continue`;
-    }
+      return `the bytes end inside the sequence of ${bytes} at ${at}`;
   }
-}
-
-function hexByte(octet: number): string {
-  return `0x${octet.toString(16).toUpperCase().padStart(2, '0')}`;
 }

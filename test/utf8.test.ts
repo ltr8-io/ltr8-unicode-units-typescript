@@ -138,7 +138,7 @@ describe('decoding', () => {
     expect(tryDecodeUtf8(octets)).toBeUndefined();
   });
 
-  it('says in its message what is wrong with the bytes', () => {
+  it('says in its message the reason, the index and the length, and nothing of the bytes', () => {
     const message = (hex: string): string => {
       try {
         decodeUtf8(bytes(hex));
@@ -148,16 +148,14 @@ describe('decoding', () => {
       return '';
     };
     const expected: Record<string, string> = {
-      '80': '0x80 at index 0 continues a sequence, and none begins before it',
-      'C0 80': '0xC0 at index 0 can begin only an overlong form',
-      F5: '0xF5 at index 0 can begin only a value past U+10FFFF',
-      FF: '0xFF at index 0 is never in UTF-8',
-      'E0 80 80': '0xE0 at index 0 begins an overlong form',
-      'ED A0 80': '0xED at index 0 begins a surrogate code point',
-      'F4 90 80 80': '0xF4 at index 0 begins a value past U+10FFFF',
-      'E2 82 41': '0xE2 at index 0 begins a sequence that 0x41 at index 2 does not continue',
-      'F0 9F 98': '0xF0 at index 0 begins a sequence the bytes end inside',
-      '41 42 E2 41': '0xE2 at index 2 begins a sequence that 0x41 at index 3 does not continue',
+      '80': 'the byte at index 0 begins no sequence',
+      'C0 80': 'the byte at index 0 begins no sequence',
+      FF: 'the byte at index 0 begins no sequence',
+      'E0 80 80': 'the sequence of a byte at index 0 is not continued at index 1',
+      'ED A0 80': 'the sequence of a byte at index 0 is not continued at index 1',
+      'E2 82 41': 'the sequence of 2 bytes at index 0 is not continued at index 2',
+      'F0 9F 98': 'the bytes end inside the sequence of 3 bytes at index 0',
+      '41 42 E2 41': 'the sequence of a byte at index 2 is not continued at index 3',
     };
     for (const [hex, what] of Object.entries(expected)) {
       expect(message(hex), hex).toBe(`not UTF-8: ${what}`);
@@ -212,7 +210,9 @@ describe('decoding', () => {
   it('makes an error a caller can build from a refusal', () => {
     const error = new Utf8SyntaxError({ reason: 'TRUNCATED', index: 4, length: 2 });
     expect(error).toMatchObject({ reason: 'TRUNCATED', index: 4, length: 2 });
-    expect(error.message).toContain('index 4');
+    expect(error.message).toBe(
+      'not UTF-8: the bytes end inside the sequence of 2 bytes at index 4',
+    );
   });
 });
 
@@ -244,7 +244,7 @@ describe('utf8Refusal', () => {
         }
         expect(Object.isFrozen(refusal)).toBe(true);
         expect(error).toMatchObject(refusal);
-        expect(error?.message).toBe(new Utf8SyntaxError(refusal, octets).message);
+        expect(error?.message).toBe(new Utf8SyntaxError(refusal).message);
       }
     }
   });

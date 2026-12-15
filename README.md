@@ -54,7 +54,11 @@ try {
 Octets are judged by Unicode's Table 3-7. A refusal names one of three reasons, `INVALID_START`,
 `INVALID_CONTINUATION` or `TRUNCATED`, the index of the first octet of the sequence refused, and
 the `length` of its maximal subpart: the octets a replacing decoder would write one U+FFFD for.
-`utf8Refusal` answers it as frozen data and makes no error. A byte order mark is decoded as
+`utf8Refusal` answers it as frozen data and makes no error. A refusal holds nothing of the
+input, no byte and no character: a `Utf8SyntaxError` is built from the refusal alone,
+`new Utf8SyntaxError(refusal)`, and its message says the reason, the index and the length in
+words, so that it is safe to log. A caller that would show the bytes has them. No error this
+library throws holds a byte or a character of a text it was given. A byte order mark is decoded as
 U+FEFF and kept; stripping it is the caller's.
 
 Octets are counted as a replacing decoder counts them, each maximal subpart one code point:
