@@ -1,14 +1,165 @@
-# ltr8-unicode-units-typescript
+# @ltr8/unicode-units
 
-Text measured and judged in Unicode's units, for TypeScript.
+`@ltr8/unicode-units` is a TypeScript library for measuring and judging text in Unicode's units:
+a text's length and its bounds in code points, UTF-8 octets and UTF-16 units; UTF-8 judged and
+decoded strictly, refused with a reason and a position and never replaced with U+FFFD; positions
+converted between a string's index and a count of code points; and a refused text quoted so that
+an error message can carry it safely.
 
-It is the TypeScript port of the ltr8-unicode-units project, one library in several languages, whose
-hub is [ltr8-io/ltr8-unicode-units](https://github.com/ltr8-io/ltr8-unicode-units). The
+It is the TypeScript port of the ltr8-unicode-units project, one library in several languages,
+whose hub is [ltr8-io/ltr8-unicode-units](https://github.com/ltr8-io/ltr8-unicode-units). The
 documentation of the ltr8 libraries is published at https://ltr8.io.
 
-The project is being set up: its standards and its scope are not yet decided. The library is not
-written yet, and nothing is released.
+Nothing is released yet.
+
+## Use
+
+```ts
+import {
+  codePointLength,
+  isLongerThanCodePoints,
+  isShorterThanUtf8Bytes,
+  utf8Length,
+} from '@ltr8/unicode-units';
+
+const text = 'naïve 😀';
+text.length; // 8, UTF-16 units
+codePointLength(text); // 7
+utf8Length(text); // 11
+isLongerThanCodePoints(text, 7); // false
+isShorterThanUtf8Bytes(text, 10); // false
+```
+
+A bound reads no more of the text than its answer needs, and answers from the length alone where
+that settles it, so a limit of 255 is judged of a text of 50 MB as quickly as of a short one. A
+limit below zero is answered, never refused: a text is always longer than it, and never shorter.
+
+### UTF-8
+
+```ts
+import { decodeUtf8, isValidUtf8, utf8Refusal, Utf8SyntaxError } from '@ltr8/unicode-units';
+
+decodeUtf8(Uint8Array.of(0x63, 0x61, 0x66, 0xc3, 0xa9)); // 'café'
+
+const octets = Uint8Array.of(0x63, 0xc3, 0x28);
+isValidUtf8(octets); // false
+utf8Refusal(octets); // { reason: 'INVALID_CONTINUATION', index: 1, length: 1 }
+try {
+  decodeUtf8(octets);
+} catch (error) {
+  error instanceof Utf8SyntaxError; // true, with the same reason, index and length
+}
+```
+
+Octets are judged by Unicode's Table 3-7. A refusal names one of three reasons, `INVALID_START`,
+`INVALID_CONTINUATION` or `TRUNCATED`, the index of the first octet of the sequence refused, and
+the `length` of its maximal subpart: the octets a replacing decoder would write one U+FFFD for.
+`utf8Refusal` answers it as frozen data and makes no error. A byte order mark is decoded as
+U+FEFF and kept; stripping it is the caller's.
+
+Octets are counted as a replacing decoder counts them, each maximal subpart one code point:
+`codePointLength(Uint8Array.of(0x63, 0xc3, 0x28))` is 3.
+
+### Positions
+
+A string's index counts UTF-16 units, and a person counts characters. The library converts
+between the two, both ways, and between the octets of UTF-8 and code points:
+
+```ts
+import { codePointIndex, utf16Index, utf8Index } from '@ltr8/unicode-units';
+
+const text = 'naïve 😀';
+codePointIndex(text, 8); // 7, the end
+codePointIndex(text, 7); // 6: inside the emoji, so the emoji's own index
+utf16Index(text, 7); // 8
+utf8Index(new TextEncoder().encode(text), 6); // 7, where the emoji's octets start
+```
+
+An index inside a character answers that character's start, and is never refused: the
+conversion is asked while a fault is being reported, where a refusal would replace that fault with
+another. An index below 0 or past the end is a `RangeError`.
+
+### Quoting
+
+```ts
+import { quote } from '@ltr8/unicode-units';
+
+quote('a‮b"c'); // '"a\\u202Eb\\u0022c"'
+quote('x'.repeat(50)); // '"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."'
+```
+
+`quote` writes at most 40 code points of a text, or of the text octets decode to, and escapes
+every character that could hide in a message or break it: controls, separators, lone surrogates,
+`"` and `\`, and every invisible character, the ranges Unicode reserves for them included. The set
+is frozen, a list of code points, and the same in every port.
+
+### Ranges
+
+A function that reads a text also reads a range of a larger one, `from` included and `to`
+excluded, without copying it. A bound or a conversion takes the range before its limit or index,
+`isLongerThanCodePoints(text, from, to, max)` and `codePointIndex(text, from, to, index)`, and
+`codePointAt(text, index, to)` the end alone, so that a pair is judged within the range.
+
+## The host's own
+
+`decodeUtf8` decodes through the host's strict `TextDecoder` where there is one, and through the
+library's own scan where there is not. Both refuse what Table 3-7 refuses and keep a byte order
+mark; a refusal's reason and index are always the scan's, since `TextDecoder` names neither.
+Measured on Node 24.3.0, the scan against `TextDecoder`:
+
+| Octets decoded   | The scan | `TextDecoder` |
+| ---------------- | -------: | ------------: |
+| 40, ASCII        |  0.36 µs |       0.11 µs |
+| 1 MB, ASCII      |   5.9 ms |       0.15 ms |
+| 1 MB, mixed text |   5.4 ms |        3.1 ms |
+| 1 MB, emoji      |   3.6 ms |        3.2 ms |
+
+The code-point count and the bounds keep the library's own scan: on 1 KB the scan counts in
+1.9 µs of ASCII and 2.4 µs of mixed text, where iterating the string takes 2.3 µs and 4.5 µs,
+and a bound that stops early reads less than any count of the whole text.
+
+## Requirements
+
+- Node 24 or later, or a current browser. The library uses no Node built-in, and no web API but
+  `TextDecoder`, which it looks for and does without.
+- No dependencies.
+- ESM and CommonJS builds, with type declarations for each.
+
+## Building
+
+```
+./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
+npm ci
+npm run typecheck
+npm run lint
+npm run format:check
+npm test
+npm run build            # tsup: ESM, CommonJS and declarations into dist/
+npm run check:package    # publint and are-the-types-wrong over the packed archive
+npm run smoke            # packs, installs into a throwaway project, imports it both ways
+```
+
+## Issues and contributions
+
+Every port of the project answers the same questions, and the same version number means the same
+answers in each.
+
+A problem with this library, or with the project, is reported at the hub's
+[issues](https://github.com/ltr8-io/ltr8-unicode-units/issues), whichever port it concerns. Pull
+requests are not accepted here: the ports must answer alike, so a change is made by the project
+across every port at once, from an issue at the hub, which a pull request to one port cannot do.
+The hub's
+[CONTRIBUTING.md](https://github.com/ltr8-io/ltr8-unicode-units/blob/main/CONTRIBUTING.md) gives
+the policy in full.
+
+## Origin
+
+`@ltr8/unicode-units` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose
+messages quote refused text and whose diagnostics state positions in code points. It knows
+nothing of TSON and is useful without it.
 
 ## Licence
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
+
+Apache License 2.0; see [LICENSE](LICENSE).
