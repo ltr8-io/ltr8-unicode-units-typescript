@@ -79,26 +79,50 @@ An index inside a character answers that character's start, and is never refused
 conversion is asked while a fault is being reported, where a refusal would replace that fault with
 another. An index below 0 or past the end is a `RangeError`.
 
+### Stepping
+
+A loop over a string's code points steps through its UTF-16 indexes, a pair whole and a lone
+surrogate as one code point:
+
+```ts
+import { codePointAt, nextCodePointIndex } from '@ltr8/unicode-units';
+
+for (let i = 0; i < text.length; i = nextCodePointIndex(text, i)) {
+  const codePoint = codePointAt(text, i);
+}
+```
+
+`codePointBefore` and `previousCodePointIndex` step back from the end. A step reads from the index
+it is given: between a pair's halves `codePointAt` answers the low half and `nextCodePointIndex`
+the index after it, as Java's `Character.codePointAt` does, where the conversion above answers the
+pair's start. An index a step cannot read from, at the end for `codePointAt` or at the start for
+`codePointBefore`, is a `RangeError`.
+
+`codePointName(0x1f600)` is `'U+1F600'`, the name the Unicode Standard writes a code point by.
+
 ### Quoting
 
 ```ts
-import { quote } from '@ltr8/unicode-units';
+import { escape, quote } from '@ltr8/unicode-units';
 
 quote('a\u202Eb"c'); // '"a\\u202Eb\\u0022c"'
 quote('x'.repeat(50)); // '"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."'
+escape('a\u202Eb"c'); // 'a\\u202Eb\\u0022c'
 ```
 
 `quote` writes at most 40 code points of a text, or of the text octets decode to, and escapes
 every character that could hide in a message or break it: controls, separators, lone surrogates,
 `"` and `\`, and every invisible character, the ranges Unicode reserves for them included. The set
-is frozen, a list of code points, and the same in every port.
+is frozen, a list of code points, and the same in every port. `escape` writes the whole text by the
+same set, with no quotes and no bound, for a caller that frames it or must show all of it.
 
 ### Ranges
 
 A function that reads a text also reads a range of a larger one, `from` included and `to`
 excluded, without copying it. A bound or a conversion takes the range before its limit or index,
 `isLongerThanCodePoints(text, from, to, max)` and `codePointIndex(text, from, to, index)`, and
-`codePointAt(text, index, to)` the end alone, so that a pair is judged within the range.
+a step the side it reads towards, `codePointAt(text, index, to)` and
+`codePointBefore(text, index, from)`, so that a pair is judged within the range.
 
 ## The host's own
 

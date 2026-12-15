@@ -10,6 +10,10 @@ describe('the surface of the library', () => {
       [
         // Code points.
         'codePointAt',
+        'codePointBefore',
+        'nextCodePointIndex',
+        'previousCodePointIndex',
+        'codePointName',
         'codePointIndex',
         'codePointLength',
         'isLongerThanCodePoints',
@@ -28,7 +32,8 @@ describe('the surface of the library', () => {
         'loneSurrogateIndex',
         'utf16Index',
         'utf16Length',
-        // A refused text, quoted.
+        // A refused text, quoted or escaped.
+        'escape',
         'quote',
       ].sort(),
     );

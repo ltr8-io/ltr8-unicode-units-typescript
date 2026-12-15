@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { random } from './helpers.js';
 import { asciiLowerCase, isAscii } from '../src/ascii.js';
-import { quote } from '../src/index.js';
-import { codePointName, QUOTE_BOUND } from '../src/quote.js';
+import { codePointName, escape, quote } from '../src/index.js';
+import { QUOTE_BOUND } from '../src/quote.js';
 
 describe('quote', () => {
   it('escapes controls, formats, separators, surrogates, quotes and backslashes', () => {
@@ -128,11 +128,50 @@ describe("quote's escape set", () => {
   });
 });
 
+describe('escape', () => {
+  it('is the quotation between its quotes, of a text of 40 code points or fewer', () => {
+    const next = random(17);
+    for (let n = 0; n < 2000; n++) {
+      const points = Array.from({ length: Math.floor(next() * (QUOTE_BOUND + 1)) }, () =>
+        Math.floor(next() * 0x110000),
+      );
+      const text = String.fromCodePoint(...points);
+      expect(`"${escape(text)}"`).toBe(quote(text));
+    }
+  });
+
+  it('writes the whole text, with no bound and no quotes', () => {
+    const text = 'a"\u0007'.repeat(QUOTE_BOUND);
+    expect(escape(text)).toBe('a\\u0022\\u0007'.repeat(QUOTE_BOUND));
+    expect(escape('')).toBe('');
+  });
+
+  it('escapes a range of a string, and bytes as the text they decode to', () => {
+    expect(escape('a\u{1F600}b', 0, 2)).toBe('a\\uD83D');
+    expect(escape(Uint8Array.of(0x61, 0xe2, 0x82, 0x00))).toBe('a\uFFFD\\u0000');
+    expect(escape(Uint8Array.of(0x78, 0x22, 0x79), 1, 2)).toBe('\\u0022');
+  });
+
+  it('refuses what is no text, and a range that is none of it', () => {
+    expect(() => escape(null as unknown as string)).toThrow(TypeError);
+    expect(() => escape('ab', 1, 3)).toThrow(RangeError);
+  });
+});
+
 describe('codePointName', () => {
   it('writes four hexadecimal digits at least, and refuses what is no code point', () => {
-    expect([0x41, 0xd800, 0x1f600].map(codePointName)).toEqual(['U+0041', 'U+D800', 'U+1F600']);
-    expect(() => codePointName(-1)).toThrow(RangeError);
-    expect(() => codePointName(0x110000)).toThrow(RangeError);
+    expect([0, 0x41, 0xd800, 0xffff, 0x1f600, 0x10ffff].map(codePointName)).toEqual([
+      'U+0000',
+      'U+0041',
+      'U+D800',
+      'U+FFFF',
+      'U+1F600',
+      'U+10FFFF',
+    ]);
+    for (const value of [-1, 0x110000, 1.5, Number.NaN, -0.5]) {
+      expect(() => codePointName(value)).toThrow(RangeError);
+    }
+    expect(codePointName(-0)).toBe('U+0000');
   });
 });
 

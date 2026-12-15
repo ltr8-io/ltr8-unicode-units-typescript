@@ -92,9 +92,41 @@ const INVISIBLE_RANGES: readonly (readonly [number, number])[] = [
  */
 export function quote(text: string | Uint8Array, from = 0, to: number = textLength(text)): string {
   checkRange(text, from, to);
-  let out = '"';
+  const [written, end] = escaped(text, from, to, QUOTE_BOUND);
+  return end < to ? `"${written}..."` : `"${written}"`;
+}
+
+/**
+ * Untrusted text escaped as {@link quote} escapes it, the whole of it, with no quotes about it and
+ * no bound: the same code points escaped, by the same frozen set, and every other written as it
+ * is. So the quotation of a text of 40 code points or fewer is `"`, its escape and `"`. It is for
+ * a caller that frames the text itself, or must show all of it.
+ *
+ * A string is read from `from` to `to`, in UTF-16 code units, a pair judged within the range. A
+ * `Uint8Array` is read from `from` to `to`, in bytes, as the text its UTF-8 encodes, each maximal
+ * subpart that is not UTF-8 one U+FFFD, written as itself.
+ *
+ * @throws TypeError if `text` is neither a string nor a `Uint8Array`
+ * @throws RangeError if `from` and `to` are not a range of the text
+ */
+export function escape(text: string | Uint8Array, from = 0, to: number = textLength(text)): string {
+  checkRange(text, from, to);
+  return escaped(text, from, to, Number.POSITIVE_INFINITY)[0];
+}
+
+/**
+ * At most `bound` code points of a checked range escaped, and the index the writing stopped at:
+ * `to`, or the start of the first code point past the bound.
+ */
+function escaped(
+  text: string | Uint8Array,
+  from: number,
+  to: number,
+  bound: number,
+): readonly [string, number] {
+  let out = '';
   let i = from;
-  for (let n = 0; n < QUOTE_BOUND && i < to; n++) {
+  for (let n = 0; n < bound && i < to; n++) {
     let codePoint: number;
     if (typeof text === 'string') {
       const unit = text.charCodeAt(i);
@@ -106,18 +138,18 @@ export function quote(text: string | Uint8Array, from = 0, to: number = textLeng
       codePoint = sequence >>> 3;
       i += sequence & 7;
     }
-    out += isEscaped(codePoint) ? escape(codePoint) : String.fromCodePoint(codePoint);
+    out += isEscaped(codePoint) ? escapeOf(codePoint) : String.fromCodePoint(codePoint);
   }
-  return i < to ? `${out}..."` : `${out}"`;
+  return [out, i];
 }
 
 /**
- * `codePoint` written as `U+` and at least four upper-case hexadecimal digits: `U+0041`,
- * `U+1F600`. A surrogate is written as any other code point is.
+ * The name the Unicode Standard writes `codePoint` by (Appendix A, Notational Conventions): `U+`
+ * and its upper-case hexadecimal digits, with leading zeros to four and none beyond, as
+ * `U+0041`, `U+1F600` and `U+10FFFF`. A surrogate is named as any other code point is,
+ * `U+D800`.
  *
  * @throws RangeError if `codePoint` is not an integer from 0 to U+10FFFF
- *
- * @internal Not exported from the library: no question every port answers alike.
  */
 export function codePointName(codePoint: number): string {
   checkCodePoint(codePoint);
@@ -137,7 +169,7 @@ function isEscaped(codePoint: number): boolean {
   return false;
 }
 
-function escape(codePoint: number): string {
+function escapeOf(codePoint: number): string {
   const hex = codePoint.toString(16).toUpperCase();
   return codePoint > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
 }

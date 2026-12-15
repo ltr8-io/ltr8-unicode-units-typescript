@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { codePointOfPair, isScalarValue, utf16LengthOf, utf8LengthOf } from '../src/codePoints.js';
 import {
+  codePointAt,
   codePointBefore,
-  codePointOfPair,
-  isScalarValue,
+  codePointIndex,
+  loneSurrogateIndex,
   nextCodePointIndex,
   previousCodePointIndex,
-  utf16LengthOf,
-  utf8LengthOf,
-} from '../src/codePoints.js';
-import { codePointAt, loneSurrogateIndex } from '../src/index.js';
+} from '../src/index.js';
 import { isHighSurrogate, isLowSurrogate, isSurrogate } from '../src/sequences.js';
 import { isLoneSurrogateAt } from '../src/utf16.js';
 
@@ -98,5 +97,53 @@ describe('reading and stepping by code points', () => {
     expect(previousCodePointIndex(TEXT, 3, 2)).toBe(2);
     expect(() => previousCodePointIndex('ab', 0)).toThrow(RangeError);
     expect(() => nextCodePointIndex('ab', 2)).toThrow(RangeError);
+  });
+
+  it('reads from the index given, where the index conversion rounds to the start', () => {
+    // Between the halves of U+1F600, at 2: the conversion answers its start, a step the half.
+    expect(codePointIndex(TEXT, 2)).toBe(1);
+    expect(codePointAt(TEXT, 2)).toBe(0xde00);
+    expect(nextCodePointIndex(TEXT, 2)).toBe(3);
+    expect(codePointBefore(TEXT, 2)).toBe(0xd83d);
+    expect(previousCodePointIndex(TEXT, 2)).toBe(1);
+  });
+
+  it('walks every code point forwards and back, a lone surrogate one', () => {
+    const forwards: number[] = [];
+    for (let i = 0; i < TEXT.length; i = nextCodePointIndex(TEXT, i)) {
+      forwards.push(codePointAt(TEXT, i));
+    }
+    const backwards: number[] = [];
+    for (let i = TEXT.length; i > 0; i = previousCodePointIndex(TEXT, i)) {
+      backwards.push(codePointBefore(TEXT, i));
+    }
+    expect(forwards).toEqual([0x61, 0x1f600, 0xdc00, 0xd800]);
+    expect(backwards).toEqual([...forwards].reverse());
+  });
+
+  it('refuses an index it cannot read from, saying which', () => {
+    const message = (ask: () => unknown): string => {
+      try {
+        ask();
+      } catch (caught) {
+        expect(caught).toBeInstanceOf(RangeError);
+        return (caught as Error).message;
+      }
+      return '';
+    };
+    expect(message(() => codePointAt('ab', 2))).toBe('the UTF-16 index 2 is not before 2');
+    expect(message(() => codePointAt('ab', -1))).toBe(
+      'the UTF-16 index -1 or 2 is outside the text',
+    );
+    expect(message(() => codePointBefore('ab', 0))).toBe('the UTF-16 index 0 is not after 0');
+    expect(message(() => codePointBefore('ab', 3))).toBe(
+      'the UTF-16 index 3 is past the end of the text, 2',
+    );
+    expect(message(() => nextCodePointIndex('ab', 1.5))).toBe(
+      'the UTF-16 index 1.5 or 2 is outside the text',
+    );
+    expect(() => codePointAt(Uint8Array.of(0x61) as unknown as string, 0)).toThrow(
+      new TypeError('text must be a string'),
+    );
   });
 });

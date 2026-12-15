@@ -7,26 +7,32 @@
  *
  * - **Code points**: a text's length in code points, of a string or of UTF-8 bytes, and whether
  *   it is longer or shorter than a limit, reading no more than the answer needs; the code point at
- *   an index; and the code-point index of an index a string or bytes take, the position a person
- *   is told.
+ *   and before a UTF-16 index, and the index after and before it, a loop's steps; the code-point
+ *   index of an index a string or bytes take, the position a person is told; and a code point's
+ *   name, `U+XXXX`.
  * - **UTF-8**: a string's length in UTF-8 bytes and its bounds; bytes judged and decoded strictly,
  *   refused with a reason and never replaced; and where a code point starts in UTF-8 bytes.
  * - **UTF-16**: the length in UTF-16 units of the text UTF-8 bytes encode, and where a string's
  *   first unpaired surrogate is; and where a code point starts in a string.
- * - **Quoting**: untrusted text, or bytes, made safe and short for an error message.
+ * - **Quoting**: untrusted text, or bytes, made safe and short for an error message, or escaped
+ *   whole by the same rule.
  *
  * Bytes are counted as a replacing decoder such as `TextDecoder` counts them, each maximal
  * subpart that is not UTF-8 one U+FFFD. Nothing reads a Unicode property of the host, so every
- * function answers alike on every runtime: `quote`'s escape set is a frozen list of code points.
+ * function answers alike on every runtime: the escape set of `quote` and `escape` is a frozen list
+ * of code points.
  */
 export {
   codePointAt,
+  codePointBefore,
   codePointIndex,
   codePointLength,
   isLongerThanCodePoints,
   isShorterThanCodePoints,
+  nextCodePointIndex,
+  previousCodePointIndex,
 } from './codePoints.js';
-export { quote } from './quote.js';
+export { codePointName, escape, quote } from './quote.js';
 export { loneSurrogateIndex, utf16Index, utf16Length } from './utf16.js';
 export {
   Utf8SyntaxError,

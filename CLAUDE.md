@@ -218,9 +218,13 @@ Each is easy to break silently; the test that holds it is named.
   case of the suite (`test/hub/unicode-units.test.ts`).
 - **An index inside a character converts to that character's start**, never a refusal; only an
   index outside the text is refused, a `RangeError` (`length.test.ts`).
+- **A step reads from the index it is given**, never rounded: between a pair's halves
+  `codePointAt` answers the low half and `codePointBefore` the high one, and a walk forwards and
+  back meets every code point once (`codePoints.test.ts`, the hub's `choice-step-inside-pair`).
 - **What `quote` writes is safe to log, and frozen**: at most 40 code points, and every code point
   escaped exactly as a literal list says, the reserved ranges included, with no Unicode property
-  of the host asked (`quote.test.ts`).
+  of the host asked; `escape` is the quotation between its quotes, with no bound
+  (`quote.test.ts`).
 - **Every case of the hub's suite runs and passes, skipping none**
   (`test/hub/unicode-units.test.ts`), each asked of the host's decoder and again of the scan alone.
   The test asserts how many there are. A failing case is a defect of the library or of the case, and

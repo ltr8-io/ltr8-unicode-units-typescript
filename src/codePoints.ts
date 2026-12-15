@@ -15,7 +15,6 @@ import {
   pair,
   rangeAndIndex,
   rangeAndLimit,
-  checkString,
   stringLength,
   textLength,
 } from './sequences.js';
@@ -200,18 +199,21 @@ export function codePointIndex(text: string | Uint8Array, ...args: readonly numb
 }
 
 /**
- * The code point at `index`. A high surrogate is combined with the low surrogate after it only
- * where that low surrogate is before `to`; an unpaired surrogate is returned as itself. Unlike
- * `String.prototype.codePointAt`, the pair is judged within the range, and an index outside it
- * throws rather than returning `undefined`.
+ * The code point at `index`, a UTF-16 index: a high surrogate and the low surrogate after it,
+ * where that low surrogate is before `to`, are one code point, and a surrogate that pairs with
+ * none is answered as itself. A step reads from the index given: at a pair's low half it answers
+ * that half, as Java's `Character.codePointAt` does, and is not the rounding of
+ * {@link codePointIndex}. Unlike `String.prototype.codePointAt`, the pair is judged within the
+ * range, and an index outside it throws rather than answering `undefined`.
  *
  * @throws TypeError if `text` is not a string
- * @throws RangeError if `index` is not before `to`, or `to` is past the end of the text
+ * @throws RangeError if `index` is not an integer from 0 to before `to`, or `to` is past the end
+ *   of the text
  */
 export function codePointAt(text: string, index: number, to: number = stringLength(text)): number {
-  checkString(text, index, to);
+  checkStep(text, index, to);
   if (index === to) {
-    throw new RangeError(`index ${String(index)} is not before ${String(to)}`);
+    throw new RangeError(`the UTF-16 index ${String(index)} is not before ${String(to)}`);
   }
   const unit = text.charCodeAt(index);
   if (isHighSurrogate(unit) && index + 1 < to) {
@@ -222,18 +224,19 @@ export function codePointAt(text: string, index: number, to: number = stringLeng
 }
 
 /**
- * The code point that ends just before `index`. A low surrogate is combined with the high
- * surrogate before it only where that high surrogate is at or after `from`; an unpaired
- * surrogate is returned as itself.
+ * The code point that ends just before `index`, a UTF-16 index: a low surrogate and the high
+ * surrogate before it, where that high surrogate is at or after `from`, are one code point, and
+ * a surrogate that pairs with none is answered as itself. At a pair's low half it answers the
+ * high half, as Java's `Character.codePointBefore` does.
  *
- * @throws RangeError if `index` is not after `from`, or is past the end of the text
- *
- * @internal Not exported from the library: no question every port answers alike.
+ * @throws TypeError if `text` is not a string
+ * @throws RangeError if `index` is not an integer after `from` and at most the end of the text,
+ *   or `from` is below 0
  */
 export function codePointBefore(text: string, index: number, from = 0): number {
-  checkString(text, from, index);
+  checkStep(text, from, index);
   if (index === from) {
-    throw new RangeError(`index ${String(index)} is not after ${String(from)}`);
+    throw new RangeError(`the UTF-16 index ${String(index)} is not after ${String(from)}`);
   }
   const unit = text.charCodeAt(index - 1);
   if (isLowSurrogate(unit) && index - 2 >= from) {
@@ -244,12 +247,12 @@ export function codePointBefore(text: string, index: number, from = 0): number {
 }
 
 /**
- * The index just after the code point at `index`: `index + 2` where a surrogate pair starts
- * there and ends before `to`, otherwise `index + 1`.
+ * The UTF-16 index just after the code point at `index`: `index + 2` where a surrogate pair
+ * starts there and ends before `to`, and `index + 1` otherwise, at a pair's low half among them.
+ * A loop over a text's code points steps by it.
  *
- * @throws RangeError if `index` is not before `to`, or `to` is past the end of the text
- *
- * @internal Not exported from the library: no question every port answers alike.
+ * @throws TypeError if `text` is not a string
+ * @throws RangeError as {@link codePointAt} does
  */
 export function nextCodePointIndex(
   text: string,
@@ -260,13 +263,26 @@ export function nextCodePointIndex(
 }
 
 /**
- * The index where the code point ending just before `index` starts: `index - 2` where a
- * surrogate pair ends there and starts at or after `from`, otherwise `index - 1`.
+ * The UTF-16 index where the code point ending just before `index` starts: `index - 2` where a
+ * surrogate pair ends there and starts at or after `from`, and `index - 1` otherwise, at a pair's
+ * low half among them. A loop over a text's code points from its end steps by it.
  *
- * @throws RangeError if `index` is not after `from`, or is past the end of the text
- *
- * @internal Not exported from the library: no question every port answers alike.
+ * @throws TypeError if `text` is not a string
+ * @throws RangeError as {@link codePointBefore} does
  */
 export function previousCodePointIndex(text: string, index: number, from = 0): number {
   return index - (codePointBefore(text, index, from) > 0xffff ? 2 : 1);
+}
+
+/** Refuses what a step cannot read: a text that is no string, and a range that is none of it. */
+function checkStep(text: string, from: number, to: number): void {
+  stringLength(text);
+  if (!(Number.isInteger(from) && Number.isInteger(to) && from >= 0 && from <= to)) {
+    throw new RangeError(`the UTF-16 index ${String(from)} or ${String(to)} is outside the text`);
+  }
+  if (to > text.length) {
+    throw new RangeError(
+      `the UTF-16 index ${String(to)} is past the end of the text, ${String(text.length)}`,
+    );
+  }
 }

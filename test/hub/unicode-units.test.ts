@@ -2,15 +2,21 @@ import { vi } from 'vitest';
 
 import {
   checkUtf8,
+  codePointAt,
+  codePointBefore,
   codePointIndex,
   codePointLength,
+  codePointName,
   decodeUtf8,
+  escape,
   isLongerThanCodePoints,
   isLongerThanUtf8Bytes,
   isShorterThanCodePoints,
   isShorterThanUtf8Bytes,
   isValidUtf8,
   loneSurrogateIndex,
+  nextCodePointIndex,
+  previousCodePointIndex,
   quote,
   utf16Index,
   utf16Length,
@@ -66,14 +72,20 @@ const FORMATS: Readonly<Record<string, Format>> = {
   'code-point-index-of-utf16': INDEX,
   'octet-index-of-code-point': INDEX,
   'code-point-index-of-octet': INDEX,
+  'code-point-name': { ...NONE, options: ['code_point'], reasons: { OUT_OF_RANGE: false } },
+  'code-point-at': INDEX,
+  'code-point-before': INDEX,
+  'next-code-point-index': INDEX,
+  'previous-code-point-index': INDEX,
+  escape: NONE,
 };
 
 /** Text before and after a range read, ASCII, so that no pair or sequence reaches across it. */
 const BEFORE = 'x-';
 const AFTER = '0-0';
 
-/** What a format reads: a text alone, octets alone, or either. */
-const READS: Readonly<Record<string, 'text' | 'octets' | 'both'>> = {
+/** What a format reads: a text alone, octets alone, either, or nothing. */
+const READS: Readonly<Record<string, 'text' | 'octets' | 'both' | 'none'>> = {
   'code-points': 'both',
   'utf16-units': 'octets',
   'utf8-octets': 'text',
@@ -89,6 +101,12 @@ const READS: Readonly<Record<string, 'text' | 'octets' | 'both'>> = {
   'code-point-index-of-utf16': 'text',
   'octet-index-of-code-point': 'octets',
   'code-point-index-of-octet': 'octets',
+  'code-point-name': 'none',
+  'code-point-at': 'text',
+  'code-point-before': 'text',
+  'next-code-point-index': 'text',
+  'previous-code-point-index': 'text',
+  escape: 'both',
 };
 
 /**
@@ -216,6 +234,13 @@ function judgeText(c: HubCase, read: Read<string>): string[] {
       });
     case 'quotation':
       return plain('quote', () => ofText(read, quote));
+    case 'escape':
+      return plain('escape', () => ofText(read, escape));
+    case 'code-point-at':
+    case 'next-code-point-index':
+    case 'code-point-before':
+    case 'previous-code-point-index':
+      return judgeStep(c, read);
     case 'utf16-index-of-code-point': {
       const index = optionOf(c, 'index');
       return judgeRead<number>(c, {
@@ -241,6 +266,47 @@ function judgeText(c: HubCase, read: Read<string>): string[] {
   }
 }
 
+/**
+ * A step asked of a read. Of a range, as `(text, index, to)` and `(text, index, from)`, the index
+ * is the whole text's: the range's start is added to it, and to the index a step answers. Such a
+ * read bounds the range at one side only, so it is asked only where the case's index is within
+ * the case's text, from 0 to its end, where it can refuse what the case refuses.
+ */
+function judgeStep(c: HubCase, read: Read<string>): string[] {
+  const index = optionOf(c, 'index');
+  const length = read.to - read.from;
+  if (read.ranged && !(index >= 0 && index <= length)) return [];
+  const at = index + read.from;
+  const { whole, from, to } = read;
+  const asks: Record<string, () => number> = read.ranged
+    ? {
+        'code-point-at': () => codePointAt(whole, at, to),
+        'next-code-point-index': () => nextCodePointIndex(whole, at, to) - from,
+        'code-point-before': () => codePointBefore(whole, at, from),
+        'previous-code-point-index': () => previousCodePointIndex(whole, at, from) - from,
+      }
+    : {
+        'code-point-at': () => codePointAt(whole, at),
+        'next-code-point-index': () => nextCodePointIndex(whole, at),
+        'code-point-before': () => codePointBefore(whole, at),
+        'previous-code-point-index': () => previousCodePointIndex(whole, at),
+      };
+  const names: Record<string, string> = {
+    'code-point-at': 'codePointAt',
+    'next-code-point-index': 'nextCodePointIndex',
+    'code-point-before': 'codePointBefore',
+    'previous-code-point-index': 'previousCodePointIndex',
+  };
+  const ask = asks[c.format];
+  const name = names[c.format];
+  if (ask === undefined || name === undefined) return [`no step answers ${c.format}`];
+  return judgeRead<number>(c, {
+    raising: { [`${name} ${read.name}`]: ask },
+    syntax: outOfRange,
+    differs: jsonDiffers,
+  });
+}
+
 /** The refusal a case states of UTF-8, from a refusal of the read's octets. */
 function stated(refusal: Utf8Refusal, read: Read<Uint8Array>): SyntaxRefusal {
   return { reason: refusal.reason, index: refusal.index - read.from };
@@ -264,6 +330,8 @@ function judgeOctets(c: HubCase, read: Read<Uint8Array>): string[] {
     }
     case 'quotation':
       return plain('quote', () => ofOctets(read, quote));
+    case 'escape':
+      return plain('escape', () => ofOctets(read, escape));
     case 'utf8-maximal-subpart':
       return plain('utf8Refusal', () => ofOctets(read, utf8Refusal)?.length ?? 0);
     case 'utf8-text': {
@@ -312,6 +380,14 @@ function judgeOctets(c: HubCase, read: Read<Uint8Array>): string[] {
 function judge(c: HubCase): readonly string[] {
   const reads = READS[c.format];
   if (reads === undefined) return [`no read answers ${c.format}`];
+  if (reads === 'none') {
+    const codePoint = optionOf(c, 'code_point');
+    return judgeRead<string>(c, {
+      raising: { codePointName: () => codePointName(codePoint) },
+      syntax: outOfRange,
+      differs: jsonDiffers,
+    });
+  }
   const out: string[] = [];
   if (c.octets !== undefined) {
     if (reads === 'text') return [`${c.format} reads a text alone, and the case holds octets`];
@@ -348,6 +424,6 @@ function judgeBothPaths(c: HubCase): readonly string[] {
 }
 
 /** The cases the suite holds at the commit `scripts/fetch-references.sh` pins, none skipped. */
-const COUNTS = { run: 9670, skipped: {} };
+const COUNTS = { run: 11535, skipped: {} };
 
 describeHubSuite(HUB, FORMATS, judgeBothPaths, COUNTS);
