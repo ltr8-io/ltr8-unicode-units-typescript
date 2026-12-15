@@ -227,13 +227,16 @@ export function codePointAt(text: string, index: number, to: number = stringLeng
  * The code point that ends just before `index`, a UTF-16 index: a low surrogate and the high
  * surrogate before it, where that high surrogate is at or after `from`, are one code point, and
  * a surrogate that pairs with none is answered as itself. At a pair's low half it answers the
- * high half, as Java's `Character.codePointBefore` does.
+ * high half, as Java's `Character.codePointBefore` does. The range, where one is given, is the
+ * side it reads towards and comes before the index, as a bound's and a conversion's does:
+ * `codePointBefore(text, from, index)`.
  *
  * @throws TypeError if `text` is not a string
  * @throws RangeError if `index` is not an integer after `from` and at most the end of the text,
  *   or `from` is below 0
  */
-export function codePointBefore(text: string, index: number, from = 0): number {
+export function codePointBefore(text: string, ...args: StepBack): number {
+  const [from, index] = startAndIndex(args);
   checkStep(text, from, index);
   if (index === from) {
     throw new RangeError(`the UTF-16 index ${String(index)} is not after ${String(from)}`);
@@ -265,13 +268,28 @@ export function nextCodePointIndex(
 /**
  * The UTF-16 index where the code point ending just before `index` starts: `index - 2` where a
  * surrogate pair ends there and starts at or after `from`, and `index - 1` otherwise, at a pair's
- * low half among them. A loop over a text's code points from its end steps by it.
+ * low half among them. A loop over a text's code points from its end steps by it. The range,
+ * where one is given, comes before the index: `previousCodePointIndex(text, from, index)`.
  *
  * @throws TypeError if `text` is not a string
  * @throws RangeError as {@link codePointBefore} does
  */
-export function previousCodePointIndex(text: string, index: number, from = 0): number {
-  return index - (codePointBefore(text, index, from) > 0xffff ? 2 : 1);
+export function previousCodePointIndex(text: string, ...args: StepBack): number {
+  const [from, index] = startAndIndex(args);
+  return index - (codePointBefore(text, from, index) > 0xffff ? 2 : 1);
+}
+
+/** A backward step's arguments: an index, or the range's start and then the index. */
+type StepBack = readonly [index: number] | readonly [from: number, index: number];
+
+/** The start and the index of a backward step's arguments, a caller outside the type checker's. */
+function startAndIndex(args: readonly number[]): readonly [number, number] {
+  if (args.length !== 1 && args.length !== 2) {
+    throw new RangeError('expected an index, or from and an index');
+  }
+  return args.length === 1
+    ? [0, args[0] ?? Number.NaN]
+    : [args[0] ?? Number.NaN, args[1] ?? Number.NaN];
 }
 
 /** Refuses what a step cannot read: a text that is no string, and a range that is none of it. */

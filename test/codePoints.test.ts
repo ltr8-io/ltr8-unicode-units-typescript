@@ -85,7 +85,7 @@ describe('reading and stepping by code points', () => {
     expect([1, 2, 3, 4, 5].map((i) => codePointBefore(TEXT, i))).toEqual([
       0x61, 0xd83d, 0x1f600, 0xdc00, 0xd800,
     ]);
-    expect(codePointBefore(TEXT, 3, 2)).toBe(0xde00);
+    expect(codePointBefore(TEXT, 2, 3)).toBe(0xde00);
     expect(() => codePointBefore(TEXT, 0)).toThrow(RangeError);
     expect(() => codePointBefore(TEXT, 6)).toThrow(RangeError);
   });
@@ -94,9 +94,28 @@ describe('reading and stepping by code points', () => {
     expect([0, 1, 2, 3, 4].map((i) => nextCodePointIndex(TEXT, i))).toEqual([1, 3, 3, 4, 5]);
     expect([1, 2, 3, 4, 5].map((i) => previousCodePointIndex(TEXT, i))).toEqual([0, 1, 1, 3, 4]);
     expect(nextCodePointIndex(TEXT, 1, 2)).toBe(2);
-    expect(previousCodePointIndex(TEXT, 3, 2)).toBe(2);
+    expect(previousCodePointIndex(TEXT, 2, 3)).toBe(2);
     expect(() => previousCodePointIndex('ab', 0)).toThrow(RangeError);
     expect(() => nextCodePointIndex('ab', 2)).toThrow(RangeError);
+  });
+
+  it("takes a backward step's range before its index, as a bound and a conversion do", () => {
+    // From 2, the low half at 2 has no high half within the range; the index 3 is after it.
+    expect(codePointBefore(TEXT, 2, 3)).toBe(0xde00);
+    expect(codePointBefore(TEXT, 1, 3)).toBe(0x1f600);
+    expect(previousCodePointIndex(TEXT, 1, 3)).toBe(1);
+    // An index at the range's start reads nothing.
+    expect(() => codePointBefore(TEXT, 3, 3)).toThrow(RangeError);
+    expect(() => previousCodePointIndex(TEXT, 4, 3)).toThrow(RangeError);
+    const loose = codePointBefore as unknown as (text: string, ...args: number[]) => number;
+    const looseIndex = previousCodePointIndex as unknown as (
+      text: string,
+      ...args: number[]
+    ) => number;
+    for (const step of [loose, looseIndex]) {
+      expect(() => step(TEXT)).toThrow('expected an index, or from and an index');
+      expect(() => step(TEXT, 0, 1, 2)).toThrow('expected an index, or from and an index');
+    }
   });
 
   it('reads from the index given, where the index conversion rounds to the start', () => {

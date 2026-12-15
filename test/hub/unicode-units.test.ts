@@ -282,8 +282,8 @@ function judgeStep(c: HubCase, read: Read<string>): string[] {
     ? {
         'code-point-at': () => codePointAt(whole, at, to),
         'next-code-point-index': () => nextCodePointIndex(whole, at, to) - from,
-        'code-point-before': () => codePointBefore(whole, at, from),
-        'previous-code-point-index': () => previousCodePointIndex(whole, at, from) - from,
+        'code-point-before': () => codePointBefore(whole, from, at),
+        'previous-code-point-index': () => previousCodePointIndex(whole, from, at) - from,
       }
     : {
         'code-point-at': () => codePointAt(whole, at),
