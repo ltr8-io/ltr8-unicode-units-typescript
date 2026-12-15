@@ -32,7 +32,7 @@ describe('the surface of the library', () => {
         'loneSurrogateIndex',
         'utf16Index',
         'utf16Length',
-        // A refused text, quoted or escaped.
+        // Untrusted text, quoted or escaped.
         'escape',
         'quote',
       ].sort(),
