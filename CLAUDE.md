@@ -27,8 +27,8 @@ Three rules are the project's:
   request is taken from outside the project (`CONTRIBUTING.md`): a change is made in every port at
   once.
 - **The version is the project's.** `X.Y.Z` means the same answers in every port, and a release is
-  cut in every port together. A prerelease is this port's own, `1.0.0-rc.0`, and claims no
-  alignment.
+  cut in every port together. 1.0.0 was released on 2026-12-15, and `main` holds the next
+  version's prerelease, `1.0.1-rc.0`. A prerelease is this port's own and claims no alignment.
 
 The library was written in the TSON implementation for TypeScript,
 `litterat/ltr8-io-tson-typescript`, and imported here with its tests; the commit that brought it
