@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkUtf8,
@@ -146,15 +147,21 @@ describe('decoding', () => {
       }
       return '';
     };
-    expect(message('80')).toContain('continues a sequence, and none begins before it');
-    expect(message('C0 80')).toContain('only an overlong form');
-    expect(message('F5')).toContain('only a value past U+10FFFF');
-    expect(message('FF')).toContain('never in UTF-8');
-    expect(message('E0 80 80')).toContain('begins an overlong form');
-    expect(message('ED A0 80')).toContain('begins a surrogate code point');
-    expect(message('F4 90 80 80')).toContain('begins a value past U+10FFFF');
-    expect(message('E2 82 41')).toContain('0x41 at index 2 does not continue');
-    expect(message('F0 9F 98')).toContain('the bytes end inside');
+    const expected: Record<string, string> = {
+      '80': '0x80 at index 0 continues a sequence, and none begins before it',
+      'C0 80': '0xC0 at index 0 can begin only an overlong form',
+      F5: '0xF5 at index 0 can begin only a value past U+10FFFF',
+      FF: '0xFF at index 0 is never in UTF-8',
+      'E0 80 80': '0xE0 at index 0 begins an overlong form',
+      'ED A0 80': '0xED at index 0 begins a surrogate code point',
+      'F4 90 80 80': '0xF4 at index 0 begins a value past U+10FFFF',
+      'E2 82 41': '0xE2 at index 0 begins a sequence that 0x41 at index 2 does not continue',
+      'F0 9F 98': '0xF0 at index 0 begins a sequence the bytes end inside',
+      '41 42 E2 41': '0xE2 at index 2 begins a sequence that 0x41 at index 3 does not continue',
+    };
+    for (const [hex, what] of Object.entries(expected)) {
+      expect(message(hex), hex).toBe(`not UTF-8: ${what}`);
+    }
   });
 
   it('reads the greatest of each length, and the first past each gap', () => {
@@ -176,10 +183,30 @@ describe('decoding', () => {
     expect(decodeUtf8(encodeUtf8(text))).toBe(text);
   });
 
-  it('refuses what is not a Uint8Array', () => {
+  it('refuses what is not a Uint8Array, with its own error', () => {
+    const refused = new TypeError('octets must be a Uint8Array');
     const loose = decodeUtf8 as unknown as (octets: unknown) => string;
-    expect(() => loose(new ArrayBuffer(2))).toThrow(TypeError);
-    expect(() => loose('ab')).toThrow(TypeError);
+    const others: unknown[] = [
+      new ArrayBuffer(2),
+      'ab',
+      null,
+      undefined,
+      [0x61],
+      new Int8Array(2),
+      new Uint8ClampedArray(2),
+      new DataView(new ArrayBuffer(2)),
+    ];
+    for (const other of others) {
+      expect(() => loose(other)).toThrow(refused);
+      expect(() => (utf8Refusal as (octets: unknown) => unknown)(other)).toThrow(refused);
+    }
+  });
+
+  it('refuses an array of another realm, and reads a copy of it', () => {
+    const foreign = runInNewContext('new Uint8Array([0x61, 0x62])') as Uint8Array;
+    expect(() => decodeUtf8(foreign)).toThrow(TypeError);
+    expect(() => codePointLength(foreign)).toThrow(TypeError);
+    expect(decodeUtf8(new Uint8Array(foreign))).toBe('ab');
   });
 
   it('makes an error a caller can build from a refusal', () => {
@@ -335,6 +362,7 @@ describe('encodeUtf8', () => {
 describe('decodeUtf8 with and without the host decoder', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   /** What decodeUtf8 answers of the bytes from `from`: the text, or the refusal thrown. */
@@ -352,7 +380,7 @@ describe('decodeUtf8 with and without the host decoder', () => {
     const out = octetRuns(4000, 21);
     for (let a = 0; a < 256; a++) {
       out.push(Uint8Array.of(a));
-      for (let b = 0x70; b < 0xd0; b++) out.push(Uint8Array.of(a, b));
+      for (let b = 0; b < 256; b++) out.push(Uint8Array.of(a, b));
     }
     return out;
   }
@@ -378,6 +406,15 @@ describe('decodeUtf8 with and without the host decoder', () => {
       expect(answered).toEqual(expected);
     });
   }
+
+  it('allocates nothing for the text of bytes it refuses', () => {
+    vi.stubGlobal('TextDecoder', undefined);
+    const made = vi.spyOn(globalThis, 'Uint16Array');
+    const octets = new Uint8Array(1 << 16).fill(0x61);
+    octets[octets.length - 1] = 0x80;
+    expect(() => decodeUtf8(octets)).toThrow(Utf8SyntaxError);
+    expect(made).not.toHaveBeenCalled();
+  });
 
   it('keeps a byte order mark, and reads a range of a view', () => {
     const whole = Uint8Array.of(0x78, 0xef, 0xbb, 0xbf, 0x61, 0x79);

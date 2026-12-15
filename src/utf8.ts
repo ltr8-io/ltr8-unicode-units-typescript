@@ -14,6 +14,8 @@ import {
   rangeAndIndex,
   sequenceLength,
   utf8Count,
+  octetsLength,
+  stringLength,
 } from './sequences.js';
 
 /**
@@ -79,7 +81,7 @@ function refusalOf(sequence: number, index: number): Utf8Refusal {
  * @throws TypeError if `text` is not a string
  * @throws RangeError if `from` and `to` are not a range of the text
  */
-export function utf8Length(text: string, from = 0, to: number = text.length): number {
+export function utf8Length(text: string, from = 0, to: number = stringLength(text)): number {
   checkString(text, from, to);
   return utf8Count(text, from, to);
 }
@@ -138,7 +140,7 @@ export function isShorterThanUtf8Bytes(text: string, ...args: readonly number[])
 export function utf8SequenceLength(
   octets: Uint8Array,
   index: number,
-  to: number = octets.length,
+  to: number = octetsLength(octets),
 ): number {
   checkOctets(octets, index, to);
   if (index === to) {
@@ -193,7 +195,7 @@ export function utf8Index(octets: Uint8Array, ...args: readonly number[]): numbe
 export function utf8Refusal(
   octets: Uint8Array,
   from = 0,
-  to: number = octets.length,
+  to: number = octetsLength(octets),
 ): Utf8Refusal | undefined {
   checkOctets(octets, from, to);
   const at = firstRefusedAt(octets, from, to);
@@ -206,7 +208,11 @@ export function utf8Refusal(
  * @throws TypeError if `octets` is not a `Uint8Array`
  * @throws RangeError if `from` and `to` are not a range of the bytes
  */
-export function isValidUtf8(octets: Uint8Array, from = 0, to: number = octets.length): boolean {
+export function isValidUtf8(
+  octets: Uint8Array,
+  from = 0,
+  to: number = octetsLength(octets),
+): boolean {
   return utf8Refusal(octets, from, to) === undefined;
 }
 
@@ -217,7 +223,7 @@ export function isValidUtf8(octets: Uint8Array, from = 0, to: number = octets.le
  * @throws TypeError if `octets` is not a `Uint8Array`
  * @throws RangeError if `from` and `to` are not a range of the bytes
  */
-export function checkUtf8(octets: Uint8Array, from = 0, to: number = octets.length): void {
+export function checkUtf8(octets: Uint8Array, from = 0, to: number = octetsLength(octets)): void {
   const refusal = utf8Refusal(octets, from, to);
   if (refusal !== undefined) throw new Utf8SyntaxError(refusal, octets);
 }
@@ -231,7 +237,11 @@ export function checkUtf8(octets: Uint8Array, from = 0, to: number = octets.leng
  * @throws TypeError if `octets` is not a `Uint8Array`
  * @throws RangeError if `from` and `to` are not a range of the bytes
  */
-export function decodeUtf8(octets: Uint8Array, from = 0, to: number = octets.length): string {
+export function decodeUtf8(
+  octets: Uint8Array,
+  from = 0,
+  to: number = octetsLength(octets),
+): string {
   checkOctets(octets, from, to);
   const text = decode(octets, from, to);
   if (typeof text !== 'string') throw new Utf8SyntaxError(text, octets);
@@ -250,7 +260,7 @@ export function decodeUtf8(octets: Uint8Array, from = 0, to: number = octets.len
 export function tryDecodeUtf8(
   octets: Uint8Array,
   from = 0,
-  to: number = octets.length,
+  to: number = octetsLength(octets),
 ): string | undefined {
   checkOctets(octets, from, to);
   const text = decode(octets, from, to);
@@ -321,8 +331,13 @@ function decode(octets: Uint8Array, from: number, to: number): string | Utf8Refu
   return scan(octets, from, to);
 }
 
-/** The text of a checked range by the library's own scan, or the refusal of its first fault. */
+/**
+ * The text of a checked range by the library's own scan, or the refusal of its first fault. The
+ * range is judged before anything is allocated, so a refusal costs no memory the text would.
+ */
 function scan(octets: Uint8Array, from: number, to: number): string | Utf8Refusal {
+  const refused = firstRefusedAt(octets, from, to);
+  if (refused >= 0) return refusalOf(sequenceAt(octets, refused, to), refused);
   const units = new Uint16Array(to - from);
   let length = 0;
   for (let i = from; i < to;) {
@@ -367,7 +382,7 @@ function scan(octets: Uint8Array, from: number, to: number): string | Utf8Refusa
 export function encodeUtf8(
   text: string,
   from = 0,
-  to: number = text.length,
+  to: number = stringLength(text),
 ): Uint8Array<ArrayBuffer> {
   checkString(text, from, to);
   const octets = new Uint8Array(utf8Count(text, from, to));

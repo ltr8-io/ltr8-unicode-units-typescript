@@ -15,6 +15,9 @@ import {
   pair,
   rangeAndIndex,
   rangeAndLimit,
+  checkString,
+  stringLength,
+  textLength,
 } from './sequences.js';
 
 /**
@@ -92,7 +95,7 @@ export function utf8LengthOf(codePoint: number): 1 | 2 | 3 | 4 {
 export function codePointLength(
   text: string | Uint8Array,
   from = 0,
-  to: number = text.length,
+  to: number = textLength(text),
 ): number {
   checkRange(text, from, to);
   return typeof text === 'string'
@@ -202,10 +205,11 @@ export function codePointIndex(text: string | Uint8Array, ...args: readonly numb
  * `String.prototype.codePointAt`, the pair is judged within the range, and an index outside it
  * throws rather than returning `undefined`.
  *
+ * @throws TypeError if `text` is not a string
  * @throws RangeError if `index` is not before `to`, or `to` is past the end of the text
  */
-export function codePointAt(text: string, index: number, to: number = text.length): number {
-  checkRange(text, index, to);
+export function codePointAt(text: string, index: number, to: number = stringLength(text)): number {
+  checkString(text, index, to);
   if (index === to) {
     throw new RangeError(`index ${String(index)} is not before ${String(to)}`);
   }
@@ -227,7 +231,7 @@ export function codePointAt(text: string, index: number, to: number = text.lengt
  * @internal Not exported from the library: no question every port answers alike.
  */
 export function codePointBefore(text: string, index: number, from = 0): number {
-  checkRange(text, from, index);
+  checkString(text, from, index);
   if (index === from) {
     throw new RangeError(`index ${String(index)} is not after ${String(from)}`);
   }
@@ -247,7 +251,11 @@ export function codePointBefore(text: string, index: number, from = 0): number {
  *
  * @internal Not exported from the library: no question every port answers alike.
  */
-export function nextCodePointIndex(text: string, index: number, to: number = text.length): number {
+export function nextCodePointIndex(
+  text: string,
+  index: number,
+  to: number = stringLength(text),
+): number {
   return index + (codePointAt(text, index, to) > 0xffff ? 2 : 1);
 }
 

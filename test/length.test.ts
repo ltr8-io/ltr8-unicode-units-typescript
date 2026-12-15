@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   codePointIndex,
   codePointLength,
@@ -10,6 +10,7 @@ import {
   utf8Index,
   utf8Length,
 } from '../src/index.js';
+import { hasMergedOctets } from '../src/sequences.js';
 import { encodeUtf8 } from '../src/utf8.js';
 import { texts } from './helpers.js';
 
@@ -169,5 +170,115 @@ describe('codePointIndex, utf16Index and utf8Index', () => {
     expect(() => codePointIndex(text, 1, text.length, 0)).toThrow(RangeError);
     expect(() => utf16Index(text, -1)).toThrow(RangeError);
     expect(() => utf16Index(text, 0.5)).toThrow(RangeError);
+  });
+
+  it('judge a sequence within the range, where it runs past the range', () => {
+    // E2 82 AC is the euro sign; cut at 2, E2 82 is one subpart, cut from 1, 82 and AC are two.
+    const octets = Uint8Array.of(0xe2, 0x82, 0xac, 0x41);
+    expect(codePointLength(octets, 0, 2)).toBe(1);
+    expect(codePointIndex(octets, 0, 2, 1)).toBe(0);
+    expect(codePointIndex(octets, 0, 2, 2)).toBe(1);
+    expect(utf8Index(octets, 0, 2, 1)).toBe(2);
+    expect(codePointLength(octets, 1, 3)).toBe(2);
+    expect(codePointIndex(octets, 1, 3, 2)).toBe(1);
+    expect(codePointIndex(octets, 1, 3, 3)).toBe(2);
+    expect(utf8Index(octets, 1, 3, 1)).toBe(2);
+    // A pair cut by the range's end is a lone surrogate, one code point of one unit.
+    const text = 'a\u{1F600}';
+    expect(codePointIndex(text, 0, 2, 2)).toBe(2);
+    expect(utf16Index(text, 0, 2, 2)).toBe(2);
+  });
+
+  it('answer 0, never -0', () => {
+    expect(Object.is(codePointIndex('abc', -0), 0)).toBe(true);
+    expect(Object.is(codePointIndex(Uint8Array.of(0x41), -0), 0)).toBe(true);
+    expect(Object.is(utf16Index('abc', -0), 0)).toBe(true);
+    expect(Object.is(utf8Index(Uint8Array.of(0x41), -0), 0)).toBe(true);
+    expect(Object.is(codePointIndex('abc', -0, 3, 0), 0)).toBe(true);
+  });
+
+  it('say in a refusal which index, of what, and the bounds it is outside', () => {
+    const message = (ask: () => unknown): string => {
+      try {
+        ask();
+      } catch (caught) {
+        expect(caught).toBeInstanceOf(RangeError);
+        return (caught as Error).message;
+      }
+      return '';
+    };
+    expect(message(() => codePointIndex('abc', 4))).toBe('the UTF-16 index 4 is outside 0 to 3');
+    expect(message(() => codePointIndex('abc', 1.5))).toBe(
+      'the UTF-16 index 1.5 is outside 0 to 3',
+    );
+    expect(message(() => codePointIndex(Uint8Array.of(0x41, 0x42), 3))).toBe(
+      'the octet index 3 is outside 0 to 2',
+    );
+    expect(message(() => utf16Index('abc', 4))).toBe(
+      'the code-point index 4 is past the 3 code points from 0 to 3',
+    );
+    expect(message(() => utf8Index(Uint8Array.of(0x41), 2))).toBe(
+      'the code-point index 2 is past the code points of the bytes from 0 to 1',
+    );
+    expect(message(() => codePointLength('abc', 2, 1))).toBe('[2, 1) is not a range');
+    expect(message(() => codePointLength('abc', 0, 4))).toBe(
+      '[0, 4) is out of bounds for length 3',
+    );
+    expect(message(() => isLongerThanUtf8Bytes('a', 1.5))).toBe(
+      'a limit must be a safe integer, not 1.5',
+    );
+  });
+});
+
+/**
+ * A bound reads no more than its answer needs: each counts the reads of a text a million long,
+ * whose answer is known after a few. A string is read by `charCodeAt`, counted on the prototype;
+ * bytes by their index, counted through a proxy given to the loop itself, as a proxy is no
+ * `Uint8Array` the library would take.
+ */
+describe('a bound reads no more than its answer needs', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The answer, and whether it was had in a few reads, four at most. */
+  const readsOf = (ask: () => boolean): [boolean, boolean] => {
+    const read = vi.spyOn(String.prototype, 'charCodeAt');
+    const answer = ask();
+    const count = read.mock.calls.length;
+    read.mockRestore();
+    return [answer, count <= 4];
+  };
+
+  it('in UTF-8 bytes of a string', () => {
+    const wide = '\u20AC'.repeat(1_000_000);
+    const narrow = 'a'.repeat(1_000_000);
+    expect(readsOf(() => isLongerThanUtf8Bytes(wide, 1_000_001))).toEqual([true, true]);
+    expect(readsOf(() => isShorterThanUtf8Bytes(wide, 1_000_002))).toEqual([false, true]);
+    expect(readsOf(() => isLongerThanUtf8Bytes(narrow, 2_999_998))).toEqual([false, true]);
+  });
+
+  it('in code points of a string', () => {
+    const pairs = '\u{1F600}'.repeat(1_000_000);
+    expect(readsOf(() => isLongerThanCodePoints(pairs, 1_999_999))).toEqual([false, true]);
+    expect(readsOf(() => isShorterThanCodePoints(pairs, 2_000_000))).toEqual([true, true]);
+    expect(readsOf(() => isLongerThanCodePoints('a'.repeat(2_000_000), 1))).toEqual([true, true]);
+  });
+
+  it('in code points of bytes', () => {
+    const octets = new TextEncoder().encode('\u20AC'.repeat(1_000_000));
+    let reads = 0;
+    const counted = new Proxy(octets, {
+      get(target, key) {
+        if (typeof key === 'string' && /^\d+$/u.test(key)) reads++;
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    // Two merged octets wanted: the first sequence holds them.
+    expect(hasMergedOctets(counted, 0, octets.length, 2)).toBe(true);
+    expect(reads).toBeLessThan(8);
+    reads = 0;
+    expect(hasMergedOctets(counted, 0, octets.length, 3_000_000)).toBe(false);
+    expect(reads).toBe(0);
   });
 });

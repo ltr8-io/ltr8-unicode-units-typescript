@@ -33,4 +33,28 @@ describe('the surface of the library', () => {
       ].sort(),
     );
   });
+
+  it('makes a Utf8SyntaxError a SyntaxError, of its own name and fields', () => {
+    expect(Object.getPrototypeOf(library.Utf8SyntaxError.prototype)).toBe(SyntaxError.prototype);
+    let error: unknown;
+    try {
+      library.decodeUtf8(Uint8Array.of(0x61, 0xe2, 0x82));
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(SyntaxError);
+    expect(error).toMatchObject({
+      name: 'Utf8SyntaxError',
+      reason: 'TRUNCATED',
+      index: 1,
+      length: 2,
+    });
+  });
+
+  it('answers a Utf8Refusal of exactly its members, frozen', () => {
+    const refusal = library.utf8Refusal(Uint8Array.of(0x61, 0xe2, 0x82));
+    expect(refusal).toStrictEqual({ reason: 'TRUNCATED', index: 1, length: 2 });
+    expect(Object.keys(refusal ?? {}).sort()).toEqual(['index', 'length', 'reason']);
+    expect(Object.isFrozen(refusal)).toBe(true);
+  });
 });

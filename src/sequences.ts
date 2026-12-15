@@ -34,13 +34,40 @@ export function isPairAt(text: string, index: number, to: number): boolean {
 }
 
 /**
+ * Whether `value` is a `Uint8Array`, judged as the sibling libraries judge one. A typed array made
+ * in another realm, as an iframe or a `vm` context, is none, its prototype being that realm's.
+ */
+export function isOctets(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) && value instanceof Uint8Array;
+}
+
+/**
+ * The length of a string or of bytes, the end of a range where none is given. Refuses anything
+ * else with the library's own error, before a property of it is read.
+ */
+export function textLength(text: unknown): number {
+  if (typeof text === 'string' || isOctets(text)) return text.length;
+  throw new TypeError('text must be a string or a Uint8Array');
+}
+
+/** The length of a string, refusing anything else as {@link textLength} does. */
+export function stringLength(text: unknown): number {
+  if (typeof text === 'string') return text.length;
+  throw new TypeError('text must be a string');
+}
+
+/** The length of bytes, refusing anything else as {@link textLength} does. */
+export function octetsLength(octets: unknown): number {
+  if (isOctets(octets)) return octets.length;
+  throw new TypeError('octets must be a Uint8Array');
+}
+
+/**
  * Refuses a range that is not one of `text`: `from` and `to` must be integers with
  * `0 <= from <= to <= text.length`. Refuses a text that is neither a string nor a `Uint8Array`.
  */
 export function checkRange(text: string | Uint8Array, from: number, to: number): void {
-  if (typeof text !== 'string' && !(text instanceof Uint8Array)) {
-    throw new TypeError('text must be a string or a Uint8Array');
-  }
+  textLength(text);
   if (!(Number.isInteger(from) && Number.isInteger(to) && from >= 0 && from <= to)) {
     throw new RangeError(`[${String(from)}, ${String(to)}) is not a range`);
   }
@@ -53,13 +80,13 @@ export function checkRange(text: string | Uint8Array, from: number, to: number):
 
 /** Refuses a text that is not a string, and a range that is not one of it. */
 export function checkString(text: string, from: number, to: number): void {
-  if (typeof text !== 'string') throw new TypeError('text must be a string');
+  stringLength(text);
   checkRange(text, from, to);
 }
 
 /** Refuses bytes that are not a `Uint8Array`, and a range that is not one of them. */
 export function checkOctets(octets: Uint8Array, from: number, to: number): void {
-  if (!(octets instanceof Uint8Array)) throw new TypeError('octets must be a Uint8Array');
+  octetsLength(octets);
   checkRange(octets, from, to);
 }
 
@@ -82,7 +109,7 @@ export function rangeAndLimit(
     throw new RangeError('expected a limit, or from, to and a limit');
   }
   const [from, to, limit] =
-    args.length === 1 ? [0, text.length, args[0] ?? Number.NaN] : [args[0], args[1], args[2]];
+    args.length === 1 ? [0, textLength(text), args[0] ?? Number.NaN] : [args[0], args[1], args[2]];
   checkRange(text, from ?? Number.NaN, to ?? Number.NaN);
   if (!(limit !== undefined && Number.isSafeInteger(limit))) {
     throw new RangeError(`a limit must be a safe integer, not ${String(limit)}`);
@@ -102,9 +129,10 @@ export function rangeAndIndex(
     throw new RangeError('expected an index, or from, to and an index');
   }
   const [from, to, index] =
-    args.length === 1 ? [0, text.length, args[0]] : [args[0], args[1], args[2]];
+    args.length === 1 ? [0, textLength(text), args[0]] : [args[0], args[1], args[2]];
   checkRange(text, from ?? Number.NaN, to ?? Number.NaN);
-  return [from ?? 0, to ?? 0, index ?? Number.NaN];
+  // Adding 0 writes -0 as 0, so that no conversion answers -0.
+  return [(from ?? 0) + 0, (to ?? 0) + 0, (index ?? Number.NaN) + 0];
 }
 
 /*

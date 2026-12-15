@@ -5,6 +5,7 @@ import {
   isLowSurrogate,
   pair,
   replacedSequenceAt,
+  textLength,
 } from './sequences.js';
 
 /**
@@ -89,7 +90,7 @@ const INVISIBLE_RANGES: readonly (readonly [number, number])[] = [
  * @throws TypeError if `text` is neither a string nor a `Uint8Array`
  * @throws RangeError if `from` and `to` are not a range of the text
  */
-export function quote(text: string | Uint8Array, from = 0, to: number = text.length): string {
+export function quote(text: string | Uint8Array, from = 0, to: number = textLength(text)): string {
   checkRange(text, from, to);
   let out = '"';
   let i = from;

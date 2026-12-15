@@ -1,7 +1,6 @@
 import {
   checkIndex,
   checkOctets,
-  checkRange,
   checkString,
   codePointCount,
   decodedCount,
@@ -10,6 +9,8 @@ import {
   loneSurrogateAt,
   rangeAndIndex,
   unitOfCodePoint,
+  octetsLength,
+  stringLength,
 } from './sequences.js';
 
 /**
@@ -21,7 +22,11 @@ import {
  * @throws TypeError if `octets` is not a `Uint8Array`
  * @throws RangeError if `from` and `to` are not a range of the bytes
  */
-export function utf16Length(octets: Uint8Array, from = 0, to: number = octets.length): number {
+export function utf16Length(
+  octets: Uint8Array,
+  from = 0,
+  to: number = octetsLength(octets),
+): number {
   checkOctets(octets, from, to);
   return decodedCount(octets, from, to, true);
 }
@@ -32,10 +37,15 @@ export function utf16Length(octets: Uint8Array, from = 0, to: number = octets.le
  * with no unpaired surrogate is well formed, and is exactly what UTF-8 can encode without
  * substituting U+FFFD.
  *
+ * @throws TypeError if `text` is not a string
  * @throws RangeError if `from` and `to` are not a range of the text
  */
-export function loneSurrogateIndex(text: string, from = 0, to: number = text.length): number {
-  checkRange(text, from, to);
+export function loneSurrogateIndex(
+  text: string,
+  from = 0,
+  to: number = stringLength(text),
+): number {
+  checkString(text, from, to);
   return loneSurrogateAt(text, from, to);
 }
 

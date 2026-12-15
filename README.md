@@ -84,7 +84,7 @@ another. An index below 0 or past the end is a `RangeError`.
 ```ts
 import { quote } from '@ltr8/unicode-units';
 
-quote('a‮b"c'); // '"a\\u202Eb\\u0022c"'
+quote('a\u202Eb"c'); // '"a\\u202Eb\\u0022c"'
 quote('x'.repeat(50)); // '"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."'
 ```
 
@@ -118,11 +118,27 @@ The code-point count and the bounds keep the library's own scan: on 1 KB the sca
 1.9 µs of ASCII and 2.4 µs of mixed text, where iterating the string takes 2.3 µs and 4.5 µs,
 and a bound that stops early reads less than any count of the whole text.
 
+`isValidUtf8` and `checkUtf8` keep the scan too, which answers without making the text. Against
+a strict `TextDecoder` asked to decode the same bytes, on Node 24.3.0:
+
+| Bytes       | The scan | `TextDecoder` |
+| ----------- | -------: | ------------: |
+| 40, ASCII   |  0.03 µs |       0.07 µs |
+| 1 KB, ASCII |  0.81 µs |       0.15 µs |
+| 1 MB, ASCII |   0.6 ms |        0.2 ms |
+| 1 MB, mixed |   4.5 ms |        7.5 ms |
+
+The decoder is faster on long ASCII alone and slower on short or mixed text, so the judgment is
+not moved to it.
+
 ## Requirements
 
 - Node 24 or later, or a current browser. The library uses no Node built-in, and no web API but
   `TextDecoder`, which it looks for and does without.
 - No dependencies.
+- Bytes are a `Uint8Array` of the caller's own realm, as every ltr8 library takes them. One made
+  in an iframe or a `vm` context, any other typed array and a `DataView` are refused with a
+  `TypeError`; `new Uint8Array(bytes)` copies one in.
 - ESM and CommonJS builds, with type declarations for each.
 
 ## Building

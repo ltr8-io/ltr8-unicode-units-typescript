@@ -155,9 +155,14 @@ the step that refuses) and stops before it builds anything where that npm is old
 
 The workflow is the package's trusted publisher only once the owner makes it so, and a package
 that does not exist yet has none: the first version is staged by the owner, signed in. After it,
-`npm trust github @ltr8/unicode-units --file release.yml --repo ltr8-io/ltr8-unicode-units-typescript --allow-stage-publish`
-makes the workflow the trusted publisher. A workflow with no trusted publisher fails its last step
-with E401.
+this makes the workflow the trusted publisher:
+
+```bash
+npm trust github @ltr8/unicode-units --file release.yml \
+  --repo ltr8-io/ltr8-unicode-units-typescript --allow-stage-publish
+```
+
+A workflow with no trusted publisher fails its last step with E401.
 
 ## Conventions
 
@@ -196,13 +201,18 @@ Each is easy to break silently; the test that holds it is named.
 - **A lone surrogate is one code point and three UTF-8 octets**, and octets that are not UTF-8
   count one code point and one UTF-16 unit for each maximal subpart, as a replacing decoder writes
   one U+FFFD for it (`length.test.ts`, `utf8.test.ts`).
-- **A bound reads no more than its answer needs**, and a limit below zero is answered, never
-  refused (`length.test.ts`).
+- **A bound reads no more than its answer needs**, which a count of its reads holds, and a limit
+  below zero is answered, never refused (`length.test.ts`).
+- **A text is a string or a `Uint8Array`, judged as the sibling libraries judge one**
+  (`ArrayBuffer.isView` and `instanceof`), so an array of another realm, any other view and a
+  missing text are refused with the library's own `TypeError`, before a property is read
+  (`utf8.test.ts`).
 - **UTF-8 is judged by Table 3-7 and never replaced**: a refusal names `INVALID_START`,
   `INVALID_CONTINUATION` or `TRUNCATED`, the first octet of the sequence, and its maximal
   subpart's length, and a byte order mark is kept (`utf8.test.ts`).
 - **A refusal as data is the one the error carries**: `utf8Refusal`, `checkUtf8` and `decodeUtf8`
-  agree, the message included (`utf8.test.ts`).
+  agree, the message included and compared whole, and a refusal allocates nothing for the text
+  (`utf8.test.ts`, `surface.test.ts`).
 - **The host's decoder and the scan answer alike**, over every run of one or two octets and random
   runs, on a host with no `TextDecoder` and with one that throws (`utf8.test.ts`), and over every
   case of the suite (`test/hub/unicode-units.test.ts`).
