@@ -210,6 +210,10 @@ Each is easy to break silently; the test that holds it is named.
 - **UTF-8 is judged by Table 3-7 and never replaced**: a refusal names `INVALID_START`,
   `INVALID_CONTINUATION` or `TRUNCATED`, the first octet of the sequence, and its maximal
   subpart's length, and a byte order mark is kept (`utf8.test.ts`).
+- **A run of ASCII read a word at a time answers as octet by octet**: the judgment and the counts
+  of octets read four words a step from the first octet the buffer aligns to four, and are held
+  to a replacing decoder at every alignment of a view, every range, and a fault or a wide
+  character at every place, shared and resizable memory included (`utf8.test.ts`).
 - **A refusal as data is the one the error carries**: `utf8Refusal`, `checkUtf8` and `decodeUtf8`
   agree, the message included and compared whole, and a refusal allocates nothing for the text
   (`utf8.test.ts`, `surface.test.ts`).

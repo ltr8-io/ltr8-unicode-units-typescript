@@ -314,11 +314,66 @@ export function replacedSequenceAt(octets: Uint8Array, index: number, to: number
   return sequence < 0 ? (0xfffd << 3) | sequenceLength(sequence) : sequence;
 }
 
+/**
+ * The fewest octets a range must hold for {@link asciiEnd} to read it a word at a time: below it,
+ * making the word view costs more than reading octet by octet saves.
+ */
+const WORDS_FROM = 64;
+
+/**
+ * The bytes of `octets` as words of four, from the first octet at a multiple of four in the
+ * buffer, so that one word holds four octets; `undefined` for a range too short to gain by it.
+ * The word's order of octets is the platform's, which no use of it depends on: a word is only
+ * asked whether any of its four octets is 0x80 or above.
+ */
+function wordsOf(octets: Uint8Array, from: number, to: number): Uint32Array | undefined {
+  if (to - from < WORDS_FROM) return undefined;
+  const skip = (4 - (octets.byteOffset & 3)) & 3;
+  if (octets.length < skip + 4) return undefined;
+  return new Uint32Array(octets.buffer, octets.byteOffset + skip, (octets.length - skip) >>> 2);
+}
+
+/**
+ * The index of the first octet at `index` or after it, before `to`, that is 0x80 or above, or
+ * `to`: the end of a run of ASCII. With `words` it reads four octets at once where they are
+ * aligned, which is what makes a long run of ASCII fast.
+ */
+function asciiEnd(
+  octets: Uint8Array,
+  words: Uint32Array | undefined,
+  index: number,
+  to: number,
+): number {
+  let i = index;
+  if (words !== undefined) {
+    const skip = (4 - (octets.byteOffset & 3)) & 3;
+    while (i < to && ((i - skip) & 3) !== 0) {
+      if ((octets[i] ?? 0) >= 0x80) return i;
+      i++;
+    }
+    if (i >= skip) {
+      let w = (i - skip) >>> 2;
+      // Sixteen octets a step while they are all ASCII, then four, then one.
+      for (; i + 16 <= to; w += 4, i += 16) {
+        const any =
+          (words[w] ?? 0) | (words[w + 1] ?? 0) | (words[w + 2] ?? 0) | (words[w + 3] ?? 0);
+        if ((any & 0x80808080) !== 0) break;
+      }
+      for (; i + 4 <= to; w++, i += 4) {
+        if (((words[w] ?? 0) & 0x80808080) !== 0) break;
+      }
+    }
+  }
+  while (i < to && (octets[i] ?? 0) < 0x80) i++;
+  return i;
+}
+
 /** The index of the first sequence of a checked range that is not UTF-8, or -1. */
 export function firstRefusedAt(octets: Uint8Array, from: number, to: number): number {
+  const words = wordsOf(octets, from, to);
   for (let i = from; i < to;) {
     if ((octets[i] ?? 0) < 0x80) {
-      i++;
+      i = asciiEnd(octets, words, i + 1, to);
       continue;
     }
     const sequence = sequenceAt(octets, i, to);
@@ -333,14 +388,17 @@ export function firstRefusedAt(octets: Uint8Array, from: number, to: number): nu
  * bytes encodes, each maximal subpart that is not UTF-8 counting as one U+FFFD.
  */
 export function decodedCount(octets: Uint8Array, from: number, to: number, units: boolean): number {
+  const words = wordsOf(octets, from, to);
   let length = 0;
-  for (let i = from; i < to; length++) {
+  for (let i = from; i < to;) {
     if ((octets[i] ?? 0) < 0x80) {
-      i++;
+      const end = asciiEnd(octets, words, i + 1, to);
+      length += end - i;
+      i = end;
       continue;
     }
     const sequence = sequenceAt(octets, i, to);
-    if (units && sequence >= 0 && (sequence & 7) === 4) length++;
+    length += units && sequence >= 0 && (sequence & 7) === 4 ? 2 : 1;
     i += sequenceLength(sequence);
   }
   return length;

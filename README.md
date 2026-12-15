@@ -145,31 +145,32 @@ from the start to the fault and stops. On 16 MiB, on Node 24.3.0, on either path
 | 16 MiB decoded                  | `TextDecoder` |  The scan alone |
 | ------------------------------- | ------------: | --------------: |
 | refused at its first octet      | 0.01 ms, none |   0.01 ms, none |
-| refused at its last octet       |   22 ms, none |     22 ms, none |
+| refused at its last octet       |  2.9 ms, none |    2.7 ms, none |
 | ASCII, read                     |  2 ms, 16 MiB | 108 ms, 125 MiB |
 | a real U+FFFD first, then ASCII | 16 ms, 32 MiB | 110 ms, 125 MiB |
 
 The memory is what one decode still holds when it returns. A text read holds at least its string:
 16 MiB of ASCII, or 32 MiB once a character past U+00FF makes it one of UTF-16 units.
-Where the host decodes, a refusal late in long ASCII costs more than reading it would, as the scan
-that finds the index is slower than the decoder that finds none.
+Where the host decodes, a refusal late in a long text costs about what reading it would, as the
+scan that finds the index reads ASCII sixteen octets a step.
 
 The code-point count and the bounds keep the library's own scan: on 1 KB the scan counts in
 1.9 µs of ASCII and 2.4 µs of mixed text, where iterating the string takes 2.3 µs and 4.5 µs,
 and a bound that stops early reads less than any count of the whole text.
 
-`isValidUtf8` and `checkUtf8` keep the scan too, which answers without making the text. Against
-a strict `TextDecoder` asked to decode the same bytes, on Node 24.3.0:
+`isValidUtf8` and `checkUtf8` keep the scan too, which answers without making the text and reads
+a run of ASCII sixteen octets a step, four words at once. Against a strict `TextDecoder` asked to
+decode the same bytes, on Node 24.3.0:
 
 | Bytes       | The scan | `TextDecoder` |
 | ----------- | -------: | ------------: |
-| 40, ASCII   |  0.03 µs |       0.07 µs |
-| 1 KB, ASCII |  0.81 µs |       0.15 µs |
-| 1 MB, ASCII |   0.6 ms |        0.2 ms |
-| 1 MB, mixed |   4.5 ms |        7.5 ms |
+| 40, ASCII   |  0.03 µs |       0.06 µs |
+| 1 KB, ASCII |  0.15 µs |       0.15 µs |
+| 1 MB, ASCII |   122 µs |        150 µs |
+| 1 MB, mixed |   4.6 ms |        7.9 ms |
 
-The decoder is faster on long ASCII alone and slower on short or mixed text, so the judgment is
-not moved to it.
+The scan is as fast as the decoder or faster at every length, so the judgment is not moved to it.
+The count of the code points or UTF-16 units of octets reads ASCII the same way.
 
 ## Requirements
 

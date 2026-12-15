@@ -425,3 +425,87 @@ describe('decodeUtf8 with and without the host decoder', () => {
     expect(decodeUtf8(whole, 1, 5)).toBe('\uFEFFa');
   });
 });
+
+/**
+ * A long run of ASCII is read a word of four octets at a time, from the first octet the buffer
+ * aligns to four. Each answer is held to a replacing decoder's, over every alignment of a view in
+ * its buffer, every range, and a fault or a wide character at every place near each edge.
+ */
+describe('long runs of ASCII', () => {
+  const replacing = new TextDecoder('utf-8');
+  /** The counts a replacing decoder gives, and the index of the fault placed, or -1. */
+  const expected = (octets: Uint8Array, fault: number): [number, number, number] => {
+    const text = replacing.decode(octets);
+    return [Array.from(text).length, text.length, fault];
+  };
+  const answered = (octets: Uint8Array, from: number, to: number): [number, number, number] => {
+    const refusal = utf8Refusal(octets, from, to);
+    return [
+      codePointLength(octets, from, to),
+      utf16Length(octets, from, to),
+      refusal === undefined ? -1 : refusal.index - from,
+    ];
+  };
+  /** What is placed in the ASCII, and whether it is a fault: two are, three are characters. */
+  const inserts: [number[], boolean][] = [
+    [[0xff], true],
+    [[0x80], true],
+    [[0xc3, 0xa9], false],
+    [[0xe2, 0x82, 0xac], false],
+    [[0xf0, 0x9f, 0x98, 0x80], false],
+  ];
+
+  it('answers as octet by octet, at every alignment and every place of a fault', () => {
+    const differences: string[] = [];
+    for (const length of [63, 64, 65, 79, 80, 81, 100, 131]) {
+      for (const [insert, fault] of inserts) {
+        for (let at = 0; at + insert.length <= length; at++) {
+          const subject = new Uint8Array(length).fill(0x61);
+          subject.set(insert, at);
+          const want = expected(subject, fault ? at : -1);
+          for (let offset = 0; offset < 8; offset++) {
+            const buffer = new Uint8Array(length + 16).fill(0x62);
+            buffer.set(subject, offset);
+            const view = buffer.subarray(offset, offset + length);
+            const reads: [string, Uint8Array, number, number][] = [
+              ['view', view, 0, length],
+              ['range', buffer, offset, offset + length],
+            ];
+            for (const [name, octets, from, to] of reads) {
+              const got = answered(octets, from, to);
+              if (got.join() !== want.join()) {
+                differences.push(
+                  `${name} ${String(length)} at ${String(at)} offset ${String(offset)}: ${got.join()}`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(differences.slice(0, 5)).toEqual([]);
+  });
+
+  it('reads octets of shared and resizable memory', () => {
+    const shared = new Uint8Array(new SharedArrayBuffer(203)).fill(0x61);
+    shared[201] = 0x80;
+    expect(utf8Refusal(shared, 1, 203)).toStrictEqual({
+      reason: 'INVALID_START',
+      index: 201,
+      length: 1,
+    });
+    expect(codePointLength(shared, 1, 201)).toBe(200);
+    // ES2024's resizable buffer, which the ES2023 library this builds against does not declare.
+    const Resizable = ArrayBuffer as unknown as new (
+      length: number,
+      options: { maxByteLength: number },
+    ) => ArrayBuffer & { resize: (length: number) => void };
+    const resizable = new Resizable(100, { maxByteLength: 400 });
+    const tracking = new Uint8Array(resizable, 3).fill(0x61);
+    resizable.resize(300);
+    tracking.fill(0x61);
+    tracking[290] = 0xc0;
+    expect(utf8Refusal(tracking)?.index).toBe(290);
+    expect(codePointLength(tracking)).toBe(297);
+  });
+});
