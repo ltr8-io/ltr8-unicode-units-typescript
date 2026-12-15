@@ -62,6 +62,7 @@
     "test:watch": "vitest",
     "build": "tsup",
     "prepack": "npm run build",
+    "prepare": "npm run build",
     "check:package": "publint && attw --pack . --profile node16",
     "smoke": "./scripts/smoke.sh"
   },

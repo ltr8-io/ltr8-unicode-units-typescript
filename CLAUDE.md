@@ -63,6 +63,10 @@ skip unless `LTR8_REQUIRE_HUB_VECTORS` is set, as CI and the release set it. The
 Packing builds first (`prepack`), so an archive made by `npm pack` or any publish holds the source
 at hand, never a `dist/` left from an earlier build.
 
+Installing builds too (`prepare`), so that a library of the family can depend on a commit of this
+one before it is published, `github:ltr8-io/ltr8-unicode-units-typescript#<sha>`: npm builds a
+git dependency only through `prepare`. It is the build alone, and nothing else is added to it.
+
 ## A change
 
 All work goes through a pull request: a branch off `main`, a pull request against `main`, and
