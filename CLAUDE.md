@@ -218,6 +218,10 @@ Each is easy to break silently; the test that holds it is named.
   of octets read four words a step from the first octet the buffer aligns to four, and are held
   to a replacing decoder at every alignment of a view, every range, and a fault or a wide
   character at every place, shared and resizable memory included (`utf8.test.ts`).
+- **A refusal holds nothing of the input**: no byte, no character, no quotation, no field of the
+  text and no cause. A `Utf8SyntaxError` is built from the refusal alone and its message from the
+  reason, the index and the length; an error of a call names its arguments and nothing of the
+  text (`no-input.test.ts`).
 - **A refusal as data is the one the error carries**: `utf8Refusal`, `checkUtf8` and `decodeUtf8`
   agree, the message included and compared whole, and a refusal allocates nothing for the text
   (`utf8.test.ts`, `surface.test.ts`).
