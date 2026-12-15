@@ -30,6 +30,8 @@ import {
  *   second byte has a narrower range after 0xE0, 0xED, 0xF0 and 0xF4, so an overlong form, a
  *   surrogate or a value past U+10FFFF that begins with one of those is refused here.
  * - `TRUNCATED`: the bytes end inside a sequence whose bytes so far are allowed.
+ *
+ * A minor version may add a reason; a caller that matches every reason keeps a default case.
  */
 export type Utf8Reason = 'INVALID_START' | 'INVALID_CONTINUATION' | 'TRUNCATED';
 

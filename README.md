@@ -54,6 +54,7 @@ try {
 Octets are judged by Unicode's Table 3-7. A refusal names one of three reasons, `INVALID_START`,
 `INVALID_CONTINUATION` or `TRUNCATED`, the index of the first octet of the sequence refused, and
 the `length` of its maximal subpart: the octets a replacing decoder would write one U+FFFD for.
+A minor version may add a reason; a caller that matches every reason keeps a default case.
 `utf8Refusal` answers it as frozen data and makes no error. A refusal holds nothing of the
 input, no byte and no character: a `Utf8SyntaxError` is built from the refusal alone,
 `new Utf8SyntaxError(refusal)`, and its message says the reason, the index and the length in
