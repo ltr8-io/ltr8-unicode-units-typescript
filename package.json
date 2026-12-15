@@ -18,7 +18,7 @@
     "surrogate",
     "length"
   ],
-  "homepage": "https://github.com/ltr8-io/ltr8-unicode-units-typescript#readme",
+  "homepage": "https://ltr8.io/unicode-units/typescript/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ltr8-io/ltr8-unicode-units-typescript.git"
