@@ -210,7 +210,8 @@ npm run smoke            # packs, installs into a throwaway project, imports it 
 
 This library is the TypeScript port of the ltr8-unicode-units project, whose hub is
 [ltr8-io/ltr8-unicode-units](https://github.com/ltr8-io/ltr8-unicode-units). Every port answers
-the same questions alike, and the same version number means the same behaviour in each. The hub
+the same questions alike. The ports agree on `MAJOR.MINOR`, and the patch is each port's own: every
+port at one `MAJOR.MINOR` has the same surface and gives the same answers. The hub
 keeps the project's conformance suite, and this library's tests run every case of it at the hub
 commit `scripts/fetch-references.sh` pins. The project's documentation is published at
 https://ltr8.io.
