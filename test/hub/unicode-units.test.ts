@@ -328,7 +328,7 @@ describe.skipIf(HUB === undefined)('the further objects of a format that reads o
     expect([shared.byteOffset, [...shared]]).toEqual([1, [2, 3, 4]]);
   });
 
-  it('are made for each format that reads octets, each asking it as its name says', () => {
+  it('are made for each format that reads octets: the scan alone, a Buffer, shared memory', () => {
     const seen: { kind: string; decoder: boolean }[] = [];
     const looking = Object.fromEntries(
       Object.entries(FORMATS).map(([name, fa]) => [
@@ -337,12 +337,10 @@ describe.skipIf(HUB === undefined)('the further objects of a format that reads o
           ...fa,
           make: () => ({
             look: (text: unknown) => {
-              const kind = Buffer.isBuffer(text)
-                ? 'Buffer'
-                : text instanceof Uint8Array && text.buffer instanceof SharedArrayBuffer
-                  ? 'shared'
-                  : typeof text;
-              seen.push({ kind, decoder: typeof globalThis.TextDecoder === 'function' });
+              seen.push({
+                kind: typeof text,
+                decoder: typeof globalThis.TextDecoder === 'function',
+              });
             },
           }),
         },
@@ -350,15 +348,27 @@ describe.skipIf(HUB === undefined)('the further objects of a format that reads o
     );
     const adapter = unitsAdapter(looking);
     for (const [name, fa] of Object.entries(adapter.formats)) {
+      const octets = FORMATS[name]?.readsOctets !== false;
       const others = fa.also ?? [];
       expect(
         others.map((o) => o.factory),
         name,
-      ).toEqual(
-        FORMATS[name]?.readsOctets === false
-          ? []
-          : ['by the scan alone', 'in a Buffer', 'in shared memory'],
-      );
+      ).toEqual(octets ? ['by the scan alone'] : []);
+      for (const each of [fa, ...others]) {
+        expect(
+          (each.octetForms ?? []).map((form) => form.name),
+          name,
+        ).toEqual(octets ? ['a Buffer', 'a view of shared memory'] : []);
+      }
+      const larger = Uint8Array.of(1, 2, 3, 4, 5).subarray(1, 4);
+      const [buffer, shared] = (fa.octetForms ?? []).map((form) => form.make(larger));
+      if (octets) {
+        expect(Buffer.isBuffer(buffer), name).toBe(true);
+        expect((shared as Uint8Array).buffer, name).toBeInstanceOf(SharedArrayBuffer);
+        for (const made of [buffer, shared] as Uint8Array[]) {
+          expect([made.byteOffset, [...made]], name).toEqual([1, [2, 3, 4]]);
+        }
+      }
       seen.length = 0;
       for (const o of others) {
         const look = Reflect.get(o.make(undefined, false), 'look') as Member;
@@ -366,16 +376,12 @@ describe.skipIf(HUB === undefined)('the further objects of a format that reads o
         look('a');
       }
       expect(seen, name).toEqual(
-        others.length === 0
-          ? []
-          : [
+        octets
+          ? [
               { kind: 'object', decoder: false },
               { kind: 'string', decoder: false },
-              { kind: 'Buffer', decoder: true },
-              { kind: 'string', decoder: true },
-              { kind: 'shared', decoder: true },
-              { kind: 'string', decoder: true },
-            ],
+            ]
+          : [],
       );
     }
   });

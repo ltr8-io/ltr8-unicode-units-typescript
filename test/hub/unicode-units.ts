@@ -48,14 +48,21 @@ import {
  * {@link recorded}. A member takes what the reader gives a read, the text and a range, and puts
  * the option where the function takes it: last, after the range, as `(text, from, to, max)`.
  *
- * Every format that reads octets is asked three more times, by an object of its own: by the
- * library's own scan, with no `TextDecoder` on the host; of the octets in a `Buffer`; and of them
- * in a `SharedArrayBuffer`. A string is passed through each as it is.
+ * Every format that reads octets is asked again by an object of its own, by the library's own
+ * scan, with no `TextDecoder` on the host; a string is passed through it as it is. The octets are
+ * also given in a `Buffer` and in a view of a `SharedArrayBuffer`, as the host's other forms of
+ * octets (`octetForms`), by each object.
  */
 
 type Member = (...args: unknown[]) => unknown;
 
-const NO_OPTION: Listing = { options: [], reasons: {}, constraints: [], writes: false };
+const NO_OPTION: Listing = {
+  options: [],
+  reasons: {},
+  constraints: [],
+  writes: false,
+  writesValue: false,
+};
 const OUT_OF_RANGE = { OUT_OF_RANGE: false };
 
 /** A format that answers whether: a bound, of the option that is its limit. */
@@ -70,10 +77,11 @@ function ofOption(option: string): Listing {
 
 /**
  * Characters about a range. A lone high surrogate before it and a lone low one after it, which a
- * read that took its range for the whole string would pair with a case's own halves; and ASCII
- * outside them, so that a range's octets begin and end at characters.
+ * read that took its range for the whole string would pair with a case's own halves; a character
+ * beyond U+FFFF, which a read from the string's start counts as one code point of two units; and
+ * ASCII outside them, so that a range's octets begin and end at characters.
  */
-const AROUND = { before: 'x\uD800', after: '\uDC00-0' } as const;
+const AROUND = { before: 'x\u{1F600}\uD800', after: '\uDC00-0' } as const;
 
 /**
  * Octets about a range: a continuation octet that begins no sequence before it, and one after it
@@ -92,11 +100,11 @@ function option(options: Options | undefined, name: string): number {
 /** The library's refusal in what a read threw: a `Utf8SyntaxError`, or an index's `RangeError`. */
 function refusalOf(thrown: unknown): PortRefusal | undefined {
   if (thrown instanceof Utf8SyntaxError) {
-    return { kind: 'syntax', name: thrown.reason, caller: false, ...refusalFigures(thrown) };
+    return { kind: 'syntax', name: thrown.reason, ...refusalFigures(thrown) };
   }
   // The hub's docs/surface.md reads a `RangeError` of an index or a code point as `OUT_OF_RANGE`.
   if (thrown instanceof RangeError) {
-    return { kind: 'syntax', name: 'OUT_OF_RANGE', caller: false, ...refusalFigures(thrown) };
+    return { kind: 'syntax', name: 'OUT_OF_RANGE', ...refusalFigures(thrown) };
   }
   return undefined;
 }
@@ -107,7 +115,6 @@ function answeredRefusal(answer: object): PortRefusal {
   return {
     kind: 'syntax',
     name: typeof reason === 'string' ? reason : String(reason),
-    caller: false,
     ...refusalFigures(answer),
   };
 }
@@ -179,7 +186,6 @@ function format(
   make: (options: Options | undefined) => Readonly<Record<string, Member>>,
   more: Partial<FormatAdapter> = {},
 ): FormatAdapter {
-  const required = reads.map((entry) => entry.name);
   return {
     listing,
     factory,
@@ -189,13 +195,15 @@ function format(
       if (caller) throw new TypeError(`${factory} takes no caller's refusal`);
       return members(make(options));
     },
-    refusesOptions: () => false,
-    reads,
+    // No case of the suite is refused for its options, and the library takes none: a negative
+    // limit or index is answered. Making throws only the adapter's TypeError, where a case sets
+    // no integer the format asks.
+    optionsRefusal: TypeError,
+    // Each member calls the export it is named for.
+    reads: reads.map((entry) => ({ ...entry, exported: entry.exported ?? entry.name })),
     refusal: refusalOf,
     around: AROUND,
     aroundOctets: AROUND_OCTETS,
-    // Each member calls the one function of the package it is named for.
-    moreRequired: () => required,
     ...more,
   };
 }
@@ -227,24 +235,19 @@ function withinText(c: HubCase): boolean {
 }
 
 /**
- * A step forward, `(text, index)` or `(text, index, to)`, the range's start added to the index,
- * and, where it answers an index, taken from its answer.
+ * A step forward, `(text, index)`, or of the text from a range's start, `(text, index, to)`, the
+ * reader giving that text and the range's end alone: its index and its answer count from there.
  */
-function forward(
-  fn: (...args: never) => number,
-  index: () => number,
-  answersIndex: boolean,
-): Member {
+function forward(fn: (...args: never) => number, index: () => number): Member {
   const call = fn as (...args: unknown[]) => number;
-  return (text, from, to) => {
-    if (from === undefined) return recorded(call, text, index());
-    const start = from as number;
-    const answer = recorded(call, text, start + index(), to);
-    return answersIndex ? answer - start : answer;
-  };
+  return (text, to) =>
+    to === undefined ? recorded(call, text, index()) : recorded(call, text, index(), to);
 }
 
-/** A step back, `(text, index)` or `(text, from, index)`, as {@link forward}. */
+/**
+ * A step back, `(text, index)`, or of the text to a range's end, `(text, from, from + index)`, the
+ * reader giving that text and the range's start alone; an index it answers is taken from there.
+ */
 function backward(
   fn: (...args: never) => number,
   index: () => number,
@@ -267,12 +270,14 @@ function step(
   takes: 'from' | 'to',
   answersIndex: boolean,
 ): FormatAdapter {
-  const by = takes === 'to' ? forward : backward;
   return format(
     factory,
     ofOption('index'),
     [read(name, { takes })],
-    (options) => ({ [name]: by(fn, () => option(options, 'index'), answersIndex) }),
+    (options) => {
+      const index = () => option(options, 'index');
+      return { [name]: takes === 'to' ? forward(fn, index) : backward(fn, index, answersIndex) };
+    },
     { ...TEXT_ALONE, rangedCase: withinText },
   );
 }
@@ -511,16 +516,25 @@ export function asked(
   };
 }
 
-/** The objects that answer `fa`'s format beside it, where it reads octets. */
+/**
+ * The host's other forms of octets, each asked of every read of octets as a `Uint8Array` is, at
+ * the offset the octets stand at in their buffer.
+ */
+const OCTET_FORMS = [
+  { name: 'a Buffer', make: (octets: Uint8Array) => inBuffer(octets) },
+  { name: 'a view of shared memory', make: (octets: Uint8Array) => inSharedMemory(octets) },
+];
+
+/**
+ * `fa` with the host's other forms of octets, and the object that answers its format beside it by
+ * the scan alone, where it reads octets.
+ */
 function others(fa: FormatAdapter): FormatAdapter {
   if (fa.readsOctets === false) return fa;
+  const forms = { ...fa, octetForms: OCTET_FORMS };
   return {
-    ...fa,
-    also: [
-      asked(fa, 'by the scan alone', (octets) => octets, withoutDecoder),
-      asked(fa, 'in a Buffer', inBuffer),
-      asked(fa, 'in shared memory', inSharedMemory),
-    ],
+    ...forms,
+    also: [asked(forms, 'by the scan alone', (octets) => octets, withoutDecoder)],
   };
 }
 
@@ -540,86 +554,102 @@ const STEPS = [
  * octets together.
  */
 const ASKED: Readonly<Record<string, number>> = {
-  checkUtf8: 30192,
-  'checkUtf8(UTF-8)': 2832,
-  'checkUtf8(a range of UTF-8)': 2832,
-  'checkUtf8(a range of octets)': 7232,
-  'checkUtf8(a view of UTF-8)': 2832,
-  'checkUtf8(a view of octets)': 7232,
-  'checkUtf8(octets)': 7232,
+  checkUtf8: 25160,
+  'checkUtf8(UTF-8)': 1416,
+  'checkUtf8(a Buffer)': 5032,
+  'checkUtf8(a range of UTF-8)': 1416,
+  'checkUtf8(a range of octets)': 3616,
+  'checkUtf8(a view of UTF-8)': 1416,
+  'checkUtf8(a view of octets)': 3616,
+  'checkUtf8(a view of shared memory)': 5032,
+  'checkUtf8(octets)': 3616,
   codePointAt: 740,
   'codePointAt(a range of a string)': 352,
   'codePointAt(string)': 388,
   codePointBefore: 740,
   'codePointBefore(a range of a string)': 352,
   'codePointBefore(string)': 388,
-  codePointIndex: 5754,
-  'codePointIndex(UTF-8)': 908,
-  'codePointIndex(a range of UTF-8)': 908,
+  codePointIndex: 4888,
+  'codePointIndex(UTF-8)': 454,
+  'codePointIndex(a Buffer)': 866,
+  'codePointIndex(a range of UTF-8)': 454,
   'codePointIndex(a range of a string)': 279,
-  'codePointIndex(a range of octets)': 824,
-  'codePointIndex(a view of UTF-8)': 908,
-  'codePointIndex(a view of octets)': 824,
-  'codePointIndex(octets)': 824,
+  'codePointIndex(a range of octets)': 412,
+  'codePointIndex(a view of UTF-8)': 454,
+  'codePointIndex(a view of octets)': 412,
+  'codePointIndex(a view of shared memory)': 866,
+  'codePointIndex(octets)': 412,
   'codePointIndex(string)': 279,
-  codePointLength: 19828,
-  'codePointLength(UTF-8)': 1572,
-  'codePointLength(a range of UTF-8)': 1572,
-  'codePointLength(a range of a string)': 2132,
-  'codePointLength(a range of octets)': 3616,
-  'codePointLength(a view of UTF-8)': 1572,
-  'codePointLength(a view of octets)': 3616,
-  'codePointLength(octets)': 3616,
-  'codePointLength(string)': 2132,
+  codePointLength: 15102,
+  'codePointLength(UTF-8)': 786,
+  'codePointLength(a Buffer)': 2594,
+  'codePointLength(a range of UTF-8)': 786,
+  'codePointLength(a range of a string)': 1066,
+  'codePointLength(a range of octets)': 1808,
+  'codePointLength(a view of UTF-8)': 786,
+  'codePointLength(a view of octets)': 1808,
+  'codePointLength(a view of shared memory)': 2594,
+  'codePointLength(octets)': 1808,
+  'codePointLength(string)': 1066,
   codePointName: 33,
   'codePointName(string)': 33,
-  decodeUtf8: 30192,
-  'decodeUtf8(UTF-8)': 2832,
-  'decodeUtf8(a range of UTF-8)': 2832,
-  'decodeUtf8(a range of octets)': 7232,
-  'decodeUtf8(a view of UTF-8)': 2832,
-  'decodeUtf8(a view of octets)': 7232,
-  'decodeUtf8(octets)': 7232,
-  escape: 4688,
-  'escape(UTF-8)': 756,
-  'escape(a range of UTF-8)': 756,
-  'escape(a range of a string)': 940,
-  'escape(a range of octets)': 180,
-  'escape(a view of UTF-8)': 756,
-  'escape(a view of octets)': 180,
-  'escape(octets)': 180,
-  'escape(string)': 940,
-  isLongerThanCodePoints: 12024,
-  'isLongerThanCodePoints(UTF-8)': 1496,
-  'isLongerThanCodePoints(a range of UTF-8)': 1496,
-  'isLongerThanCodePoints(a range of a string)': 2364,
-  'isLongerThanCodePoints(a range of octets)': 936,
-  'isLongerThanCodePoints(a view of UTF-8)': 1496,
-  'isLongerThanCodePoints(a view of octets)': 936,
-  'isLongerThanCodePoints(octets)': 936,
-  'isLongerThanCodePoints(string)': 2364,
+  decodeUtf8: 25160,
+  'decodeUtf8(UTF-8)': 1416,
+  'decodeUtf8(a Buffer)': 5032,
+  'decodeUtf8(a range of UTF-8)': 1416,
+  'decodeUtf8(a range of octets)': 3616,
+  'decodeUtf8(a view of UTF-8)': 1416,
+  'decodeUtf8(a view of octets)': 3616,
+  'decodeUtf8(a view of shared memory)': 5032,
+  'decodeUtf8(octets)': 3616,
+  escape: 3280,
+  'escape(UTF-8)': 378,
+  'escape(a Buffer)': 468,
+  'escape(a range of UTF-8)': 378,
+  'escape(a range of a string)': 470,
+  'escape(a range of octets)': 90,
+  'escape(a view of UTF-8)': 378,
+  'escape(a view of octets)': 90,
+  'escape(a view of shared memory)': 468,
+  'escape(octets)': 90,
+  'escape(string)': 470,
+  isLongerThanCodePoints: 8444,
+  'isLongerThanCodePoints(UTF-8)': 748,
+  'isLongerThanCodePoints(a Buffer)': 1216,
+  'isLongerThanCodePoints(a range of UTF-8)': 748,
+  'isLongerThanCodePoints(a range of a string)': 1182,
+  'isLongerThanCodePoints(a range of octets)': 468,
+  'isLongerThanCodePoints(a view of UTF-8)': 748,
+  'isLongerThanCodePoints(a view of octets)': 468,
+  'isLongerThanCodePoints(a view of shared memory)': 1216,
+  'isLongerThanCodePoints(octets)': 468,
+  'isLongerThanCodePoints(string)': 1182,
   isLongerThanUtf8Bytes: 868,
   'isLongerThanUtf8Bytes(a range of a string)': 434,
   'isLongerThanUtf8Bytes(string)': 434,
-  isShorterThanCodePoints: 12024,
-  'isShorterThanCodePoints(UTF-8)': 1496,
-  'isShorterThanCodePoints(a range of UTF-8)': 1496,
-  'isShorterThanCodePoints(a range of a string)': 2364,
-  'isShorterThanCodePoints(a range of octets)': 936,
-  'isShorterThanCodePoints(a view of UTF-8)': 1496,
-  'isShorterThanCodePoints(a view of octets)': 936,
-  'isShorterThanCodePoints(octets)': 936,
-  'isShorterThanCodePoints(string)': 2364,
+  isShorterThanCodePoints: 8444,
+  'isShorterThanCodePoints(UTF-8)': 748,
+  'isShorterThanCodePoints(a Buffer)': 1216,
+  'isShorterThanCodePoints(a range of UTF-8)': 748,
+  'isShorterThanCodePoints(a range of a string)': 1182,
+  'isShorterThanCodePoints(a range of octets)': 468,
+  'isShorterThanCodePoints(a view of UTF-8)': 748,
+  'isShorterThanCodePoints(a view of octets)': 468,
+  'isShorterThanCodePoints(a view of shared memory)': 1216,
+  'isShorterThanCodePoints(octets)': 468,
+  'isShorterThanCodePoints(string)': 1182,
   isShorterThanUtf8Bytes: 868,
   'isShorterThanUtf8Bytes(a range of a string)': 434,
   'isShorterThanUtf8Bytes(string)': 434,
-  isValidUtf8: 15864,
-  'isValidUtf8(UTF-8)': 1672,
-  'isValidUtf8(a range of UTF-8)': 1672,
-  'isValidUtf8(a range of octets)': 3616,
-  'isValidUtf8(a view of UTF-8)': 1672,
-  'isValidUtf8(a view of octets)': 3616,
-  'isValidUtf8(octets)': 3616,
+  isValidUtf8: 13220,
+  'isValidUtf8(UTF-8)': 836,
+  'isValidUtf8(a Buffer)': 2644,
+  'isValidUtf8(a range of UTF-8)': 836,
+  'isValidUtf8(a range of octets)': 1808,
+  'isValidUtf8(a view of UTF-8)': 836,
+  'isValidUtf8(a view of octets)': 1808,
+  'isValidUtf8(a view of shared memory)': 2644,
+  'isValidUtf8(octets)': 1808,
   loneSurrogateIndex: 486,
   'loneSurrogateIndex(a range of a string)': 243,
   'loneSurrogateIndex(string)': 243,
@@ -629,42 +659,50 @@ const ASKED: Readonly<Record<string, number>> = {
   previousCodePointIndex: 740,
   'previousCodePointIndex(a range of a string)': 352,
   'previousCodePointIndex(string)': 388,
-  quote: 5084,
-  'quote(UTF-8)': 816,
-  'quote(a range of UTF-8)': 816,
-  'quote(a range of a string)': 1036,
-  'quote(a range of octets)': 188,
-  'quote(a view of UTF-8)': 816,
-  'quote(a view of octets)': 188,
-  'quote(octets)': 188,
-  'quote(string)': 1036,
+  quote: 3546,
+  'quote(UTF-8)': 408,
+  'quote(a Buffer)': 502,
+  'quote(a range of UTF-8)': 408,
+  'quote(a range of a string)': 518,
+  'quote(a range of octets)': 94,
+  'quote(a view of UTF-8)': 408,
+  'quote(a view of octets)': 94,
+  'quote(a view of shared memory)': 502,
+  'quote(octets)': 94,
+  'quote(string)': 518,
   utf16Index: 490,
   'utf16Index(a range of a string)': 245,
   'utf16Index(string)': 245,
-  utf16Length: 15576,
-  'utf16Length(UTF-8)': 1576,
-  'utf16Length(a range of UTF-8)': 1576,
-  'utf16Length(a range of octets)': 3616,
-  'utf16Length(a view of UTF-8)': 1576,
-  'utf16Length(a view of octets)': 3616,
-  'utf16Length(octets)': 3616,
-  utf8Index: 3264,
-  'utf8Index(UTF-8)': 460,
-  'utf8Index(a range of UTF-8)': 460,
-  'utf8Index(a range of octets)': 628,
-  'utf8Index(a view of UTF-8)': 460,
-  'utf8Index(a view of octets)': 628,
-  'utf8Index(octets)': 628,
+  utf16Length: 12980,
+  'utf16Length(UTF-8)': 788,
+  'utf16Length(a Buffer)': 2596,
+  'utf16Length(a range of UTF-8)': 788,
+  'utf16Length(a range of octets)': 1808,
+  'utf16Length(a view of UTF-8)': 788,
+  'utf16Length(a view of octets)': 1808,
+  'utf16Length(a view of shared memory)': 2596,
+  'utf16Length(octets)': 1808,
+  utf8Index: 2720,
+  'utf8Index(UTF-8)': 230,
+  'utf8Index(a Buffer)': 544,
+  'utf8Index(a range of UTF-8)': 230,
+  'utf8Index(a range of octets)': 314,
+  'utf8Index(a view of UTF-8)': 230,
+  'utf8Index(a view of octets)': 314,
+  'utf8Index(a view of shared memory)': 544,
+  'utf8Index(octets)': 314,
   utf8Length: 246,
   'utf8Length(a range of a string)': 123,
   'utf8Length(string)': 123,
-  utf8Refusal: 30192,
-  'utf8Refusal(UTF-8)': 2832,
-  'utf8Refusal(a range of UTF-8)': 2832,
-  'utf8Refusal(a range of octets)': 7232,
-  'utf8Refusal(a view of UTF-8)': 2832,
-  'utf8Refusal(a view of octets)': 7232,
-  'utf8Refusal(octets)': 7232,
+  utf8Refusal: 25160,
+  'utf8Refusal(UTF-8)': 1416,
+  'utf8Refusal(a Buffer)': 5032,
+  'utf8Refusal(a range of UTF-8)': 1416,
+  'utf8Refusal(a range of octets)': 3616,
+  'utf8Refusal(a view of UTF-8)': 1416,
+  'utf8Refusal(a view of octets)': 3616,
+  'utf8Refusal(a view of shared memory)': 5032,
+  'utf8Refusal(octets)': 3616,
 };
 
 /** What the suite comes to at the pinned commit. It changes with the pin. */
@@ -700,6 +738,11 @@ export function unitsAdapter(
         ),
     },
     counts,
+    // The commit of the hub these figures are of, which scripts/fetch-references.sh fetches.
+    pin: '195eab50b2a9999924897df7163e83c03512afcb',
+    // A Utf8SyntaxError's class name and reason, and its index and the length of its maximal
+    // subpart. A RangeError of an index holds no field of its own.
+    refusalFields: { name: 'name', reason: 'name', index: 'figure', length: 'figure' },
   };
 }
 
