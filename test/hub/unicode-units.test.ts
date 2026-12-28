@@ -121,6 +121,16 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-unicode-units, given a wr
           : Object.freeze({ ...(answer as object), count: 7 });
       };
     expect(planted(c, 'utf8Refusal', counted)).not.toEqual([]);
+    // A field beside the reason, the index and the length may hold the input.
+    const holding =
+      (original: Member): Member =>
+      (...args) => {
+        const answer = original(...args);
+        return answer === undefined
+          ? undefined
+          : Object.freeze({ ...(answer as object), text: 'planted' });
+      };
+    expect(planted(c, 'utf8Refusal', holding)).not.toEqual([]);
   });
 
   it('fails a check that answers a value of octets it accepts', () => {

@@ -109,8 +109,19 @@ function refusalOf(thrown: unknown): PortRefusal | undefined {
   return undefined;
 }
 
-/** A refusal `utf8Refusal` answers, as data, with the figures it holds. */
-function answeredRefusal(answer: object): PortRefusal {
+/**
+ * The fields of a refusal `utf8Refusal` answers as data, and no other: the reader holds a thrown
+ * refusal's own fields to `refusalFields`, and the adapter holds one answered as data to these.
+ */
+const ANSWERED_FIELDS = ['index', 'length', 'reason'];
+
+/**
+ * A refusal `utf8Refusal` answers, as data, with the figures it holds; none where it holds a field
+ * beside its reason, its index and its length, which may hold something of the input.
+ */
+function answeredRefusal(answer: object): PortRefusal | undefined {
+  const fields = Reflect.ownKeys(answer).map(String).sort();
+  if (fields.join() !== ANSWERED_FIELDS.join()) return undefined;
   const reason: unknown = Reflect.get(answer, 'reason');
   return {
     kind: 'syntax',
