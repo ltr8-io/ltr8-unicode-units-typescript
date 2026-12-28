@@ -43,8 +43,11 @@ jobs:
       - name: Format
         run: npm run format:check
 
+      # A suite that is not found fails here, where a run elsewhere skips it.
       - name: Test
         run: npm test
+        env:
+          LTR8_REQUIRE_HUB_VECTORS: '1'
 
       - name: Build
         run: npm run build

@@ -189,7 +189,9 @@ The count of the code points or UTF-16 units of octets reads ASCII the same way.
 - No dependencies.
 - Bytes are a `Uint8Array` of the caller's own realm, as every ltr8 library takes them. One made
   in an iframe or a `vm` context, any other typed array and a `DataView` are refused with a
-  `TypeError`; `new Uint8Array(bytes)` copies one in.
+  `TypeError`; `new Uint8Array(bytes)` copies one in. A Node `Buffer`, a view at an offset into a
+  larger buffer and a view of a `SharedArrayBuffer` are each such a `Uint8Array`, and are read as
+  one.
 - ESM and CommonJS builds, with type declarations for each.
 
 ## Building
@@ -200,7 +202,7 @@ npm ci
 npm run typecheck
 npm run lint
 npm run format:check
-npm test
+LTR8_REQUIRE_HUB_VECTORS=1 npm test   # a suite that is not found fails, and is skipped without it
 npm run build            # tsup: ESM, CommonJS and declarations into dist/
 npm run check:package    # publint and are-the-types-wrong over the packed archive
 npm run smoke            # packs, installs into a throwaway project, imports it both ways
@@ -212,9 +214,9 @@ This library is the TypeScript port of the ltr8-unicode-units project, whose hub
 [ltr8-io/ltr8-unicode-units](https://github.com/ltr8-io/ltr8-unicode-units). Every port answers
 the same questions alike. The ports agree on `MAJOR.MINOR`, and the patch is each port's own: every
 port at one `MAJOR.MINOR` has the same surface and gives the same answers. The hub
-keeps the project's conformance suite, and this library's tests run every case of it at the hub
-commit `scripts/fetch-references.sh` pins. The project's documentation is published at
-https://ltr8.io.
+keeps the project's conformance suite, written to version 3 of the case format, and this library's
+tests run every case of it at the hub commit `scripts/fetch-references.sh` pins. The project's
+documentation is published at https://ltr8.io.
 
 A problem with this library, or with the project, is reported at the hub's
 [issues](https://github.com/ltr8-io/ltr8-unicode-units/issues), whichever port it concerns. Pull

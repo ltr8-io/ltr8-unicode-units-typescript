@@ -49,7 +49,7 @@ npm ci
 npm run typecheck
 npm run lint
 npm run format:check
-npm test
+LTR8_REQUIRE_HUB_VECTORS=1 npm test
 npm run build            # tsup, ESM + CJS + dts
 npm run check:package    # publint + are-the-types-wrong
 npm run smoke            # packs, installs into a throwaway project, imports it both ways
@@ -57,14 +57,24 @@ npm run smoke            # packs, installs into a throwaway project, imports it 
 
 CI runs the job on Node 24, the oldest `package.json` admits, and on the newest released line.
 
-`test/hub/` asks the library every case of the hub's conformance suite, through every entry point it
-gives the case's format; `test/hub/suite.ts` reads a suite to the contract in its `README.md`, and
-is the reader every TypeScript port whose hub holds stated cases shares, this copy being the first
-to fail a missing hub. It finds the hub where `LTR8_HUB_UNICODE_UNITS` names a checkout, or in the
-directory `LTR8_HUBS` names, or in `.references/hubs/`, or beside this repository. **A hub that is
-not found fails**, saying where it was looked for, here as in CI and the release
-(`requireHubCases`, `suite.test.ts`). The commit is pinned in `scripts/fetch-references.sh`, and
-moving it is a change like any other.
+`test/hub/` asks the library every case of the hub's conformance suite, written to version 3 of the
+case format, through every entry point it gives the case's format. `test/hub/suite.ts`,
+`suite.test.ts` and `engine.test.ts` are the reader every TypeScript port shares, copied unchanged
+from ltr8-io/ltr8-datetime-typescript; they read a suite to the contract in its `README.md`.
+`test/hub/unicode-units.ts` is this library's adapter. The library has no format, so each format of
+the hub is an object the adapter makes of the case's option. Each member of that object is named
+for the package function it calls, and calls it through the reader's recorder. A format that reads
+octets is asked through the host's decoder and again through the scan alone, with no
+`TextDecoder`, and each of a `Uint8Array`, of a `Buffer` and of a view of a `SharedArrayBuffer`.
+The port's test holds what each format reads to the `Reads` column of the README's table of the
+formats, the hub's own section, which the shared reader does not read.
+The reader finds the hub where `LTR8_HUB_UNICODE_UNITS` names a checkout, or in the directory
+`LTR8_HUBS` names, or in `.references/hubs/`, or beside this repository. **A hub that is not
+found fails where `LTR8_REQUIRE_HUB_VECTORS` is set**, as CI and the release set it, and is skipped
+elsewhere, saying where it was looked for. The commit is pinned by its full SHA in
+`scripts/fetch-references.sh`, which writes the commit it checks out to `PIN` beside the cases;
+the adapter states the same commit as `pin`, and a checkout at another is a fault. Moving it is a
+change like any other.
 
 Packing builds first (`prepack`), so an archive made by `npm pack` or any publish holds the source
 at hand, never a `dist/` left from an earlier build.
@@ -239,12 +249,16 @@ Each is easy to break silently; the test that holds it is named.
   index outside the text is refused, a `RangeError` (`length.test.ts`).
 - **A step reads from the index it is given**, never rounded: between a pair's halves
   `codePointAt` answers the low half and `codePointBefore` the high one, and a walk forwards and
-  back meets every code point once (`codePoints.test.ts`, the hub's `choice-step-inside-pair`).
+  back meets every code point once, and ends whatever a step answers (`codePoints.test.ts`, the
+  hub's `choice-step-inside-pair`).
 - **What `quote` writes is safe to log, and frozen**: at most 40 code points, and every code point
   escaped exactly as a literal list says, the reserved ranges included, with no Unicode property
   of the host asked; `escape` is the quotation between its quotes, with no bound
   (`quote.test.ts`).
 - **Every case of the hub's suite runs and passes, skipping none**
-  (`test/hub/unicode-units.test.ts`), each asked of the host's decoder and again of the scan alone.
-  The test asserts how many there are. A failing case is a defect of the library or of the case, and
-  either is an issue at the hub: neither the reader nor the case is bent to pass.
+  (`test/hub/unicode-units.test.ts`). Each case of a format that reads octets is asked of the
+  host's decoder and of the scan alone, each of a `Uint8Array`, a `Buffer` and shared memory. The
+  test asserts how many cases there are, and how many times each entry point and each function of
+  the package is asked.
+  A failing case is a defect of the library or of the case, and either is an issue at the hub:
+  neither the reader nor the case is bent to pass.
