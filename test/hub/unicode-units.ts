@@ -34,6 +34,9 @@ import {
   type Options,
   type PackageExports,
   type PortRefusal,
+  describeThrown,
+  jsonDiffers,
+  outcomeOf,
   recorded,
   refusalFigures,
   type ReadEntry,
@@ -293,6 +296,35 @@ function step(
   );
 }
 
+/**
+ * The differences of a case of `code-point-name` from what `name` answers of its code point: the
+ * name accepted, or `OUT_OF_RANGE` at no index, refused by a `RangeError` that holds no field.
+ */
+export function nameDifferences(name: (codePoint: number) => string): (c: HubCase) => string[] {
+  return (c) => {
+    const at = `code-point-name.${name.name}(${JSON.stringify(c.options?.code_point ?? null)})`;
+    const outcome = outcomeOf(() => recorded(name, option(c.options, 'code_point')));
+    if (c.refused === undefined) {
+      if ('thrown' in outcome) return [`${at} threw ${describeThrown(outcome.thrown)}`];
+      const differs = jsonDiffers(outcome.value, c.accepted ?? '');
+      return differs === undefined ? [] : [`${at} answered ${differs}`];
+    }
+    if ('value' in outcome) {
+      return [`${at} answered ${JSON.stringify(outcome.value)}, expected a refusal`];
+    }
+    const thrown = outcome.thrown;
+    const stated = c.refused.reason === 'OUT_OF_RANGE' && c.refused.index === undefined;
+    if (!(thrown instanceof RangeError) || !stated) {
+      return [
+        `${at} refused with ${describeThrown(thrown)}, expected ${JSON.stringify(c.refused)}`,
+      ];
+    }
+    // A RangeError of the library holds no field of its own, as refusalFields states.
+    const fields = Reflect.ownKeys(thrown).filter((key) => key !== 'stack' && key !== 'message');
+    return fields.length === 0 ? [] : [`${at}'s refusal holds ${fields.map(String).join(', ')}`];
+  };
+}
+
 /** The library's refusal of UTF-8 octets, answered as data. */
 const UTF8_REFUSAL: ReadEntry = { name: 'utf8Refusal', kind: 'refusal', refusal: answeredRefusal };
 
@@ -424,17 +456,14 @@ const FORMATS: Readonly<Record<string, FormatAdapter>> = {
     (options) => ({ codePointIndex: unitIndexed(codePointIndex, () => option(options, 'index')) }),
     OCTETS_ALONE,
   ),
-  // It reads no text: each case's input is the empty text, which no call is given. So it is asked
-  // once a case, of the string form alone.
+  // It reads no text: each case's subject is the empty text, which nothing reads. The adapter's
+  // `more` asks the package the name of the case's code point.
   'code-point-name': format(
     'code-point-name',
-    ofOption('code_point'),
-    [read('codePointName', { ranged: false })],
-    (options) => {
-      const named = () => option(options, 'code_point');
-      return { codePointName: () => recorded(codePointName, named()) };
-    },
-    TEXT_ALONE,
+    { ...ofOption('code_point'), readsText: false },
+    [],
+    () => ({}),
+    { ...TEXT_ALONE, more: nameDifferences(codePointName), moreRequired: () => ['codePointName'] },
   ),
   'code-point-at': step('code-point-at', 'codePointAt', codePointAt, 'to', false),
   'next-code-point-index': step(
@@ -603,7 +632,6 @@ const ASKED: Readonly<Record<string, number>> = {
   'codePointLength(octets)': 1808,
   'codePointLength(string)': 1066,
   codePointName: 33,
-  'codePointName(string)': 33,
   decodeUtf8: 25160,
   'decodeUtf8(UTF-8)': 1416,
   'decodeUtf8(a Buffer)': 5032,

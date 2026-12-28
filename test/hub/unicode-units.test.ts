@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { Utf8SyntaxError } from '../../src/index.js';
+import { codePointName, Utf8SyntaxError } from '../../src/index.js';
 import {
   capabilityFaults,
   describeHubSuite,
@@ -32,6 +32,7 @@ import {
   FORMATS,
   inBuffer,
   inSharedMemory,
+  nameDifferences,
   subpartOf,
   type Member,
   unitsAdapter,
@@ -83,6 +84,11 @@ function throwing(thrown: (from: number) => unknown): (original: Member) => Memb
         throw thrown(Number(args[1] ?? 0));
       }
     };
+}
+
+/** `fn` under the name of the package's `codePointName`, as the reader records it. */
+function asName(fn: (codePoint: number) => string): (codePoint: number) => string {
+  return { codePointName: (codePoint: number) => fn(codePoint) }.codePointName;
 }
 
 const refusedAt = (reason: string) => (c: HubCase) =>
@@ -232,6 +238,24 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-unicode-units, given a wr
     expect([subpartOf(refused), subpartOf(() => 'read')]).toEqual([2, 0]);
   });
 
+  it('fails a name of a code point refused otherwise, or named where it is refused', () => {
+    const refused = first((o) => o.format === 'code-point-name' && o.refused !== undefined);
+    const named = (fn: (codePoint: number) => string) => nameDifferences(asName(fn))(refused);
+    expect(named(codePointName)).toEqual([]);
+    for (const thrown of [
+      () => new TypeError('planted'),
+      () => Object.assign(new RangeError('planted'), { index: 0 }),
+      () => Object.assign(new RangeError('planted'), { codePoint: 7 }),
+    ]) {
+      expect(
+        named(() => {
+          throw thrown();
+        }),
+      ).not.toEqual([]);
+    }
+    expect(named(() => 'NAMED')).not.toEqual([]);
+  });
+
   it('fails a count, a bound, a code point, an index and a name answered wrongly', () => {
     const plus =
       (original: Member): Member =>
@@ -265,7 +289,9 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-unicode-units, given a wr
       ),
     ).not.toEqual([]);
     const name = first((o) => o.format === 'code-point-name' && o.refused === undefined);
-    expect(planted(name, 'codePointName', (m) => () => `${String(m())}0`)).not.toEqual([]);
+    const named = (c: HubCase, fn: (codePoint: number) => string) => nameDifferences(asName(fn))(c);
+    expect(named(name, codePointName)).toEqual([]);
+    expect(named(name, (n) => `${codePointName(n)}0`)).not.toEqual([]);
     const quotation = first((o) => o.format === 'quotation');
     expect(
       planted(
