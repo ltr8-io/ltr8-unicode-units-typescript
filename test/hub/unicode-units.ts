@@ -1,0 +1,706 @@
+import {
+  checkUtf8,
+  codePointAt,
+  codePointBefore,
+  codePointIndex,
+  codePointLength,
+  codePointName,
+  decodeUtf8,
+  escape,
+  isLongerThanCodePoints,
+  isLongerThanUtf8Bytes,
+  isShorterThanCodePoints,
+  isShorterThanUtf8Bytes,
+  isValidUtf8,
+  loneSurrogateIndex,
+  nextCodePointIndex,
+  previousCodePointIndex,
+  quote,
+  utf16Index,
+  utf16Length,
+  utf8Index,
+  utf8Length,
+  utf8Refusal,
+  Utf8SyntaxError,
+} from '../../src/index.js';
+import * as PACKAGE from '../../src/index.js';
+import {
+  type Adapter,
+  type Counts,
+  type FormatAdapter,
+  type HubCase,
+  type Json,
+  type Listing,
+  type Options,
+  type PackageExports,
+  type PortRefusal,
+  recorded,
+  refusalFigures,
+  type ReadEntry,
+  type Text,
+} from './suite.js';
+
+/**
+ * ltr8-unicode-units' adapter for the shared reader of `suite.ts`. The library is functions over
+ * a text and a range, and no format: each format of the hub's README is answered by an object the
+ * adapter makes of a case's option, the limit, the index or the code point the question is asked
+ * of, whose members are named for the package's functions they call, each through
+ * {@link recorded}. A member takes what the reader gives a read, the text and a range, and puts
+ * the option where the function takes it: last, after the range, as `(text, from, to, max)`.
+ *
+ * Every format that reads octets is asked three more times, by an object of its own: by the
+ * library's own scan, with no `TextDecoder` on the host; of the octets in a `Buffer`; and of them
+ * in a `SharedArrayBuffer`. A string is passed through each as it is.
+ */
+
+type Member = (...args: unknown[]) => unknown;
+
+const NO_OPTION: Listing = { options: [], reasons: {}, constraints: [], writes: false };
+const OUT_OF_RANGE = { OUT_OF_RANGE: false };
+
+/** A format that answers whether: a bound, of the option that is its limit. */
+function whether(option: string): Listing {
+  return { ...NO_OPTION, options: [option], answersWhether: true };
+}
+
+/** A format that answers of an option, refused `OUT_OF_RANGE` where the option is no answer. */
+function ofOption(option: string): Listing {
+  return { ...NO_OPTION, options: [option], reasons: OUT_OF_RANGE };
+}
+
+/**
+ * Characters about a range. A lone high surrogate before it and a lone low one after it, which a
+ * read that took its range for the whole string would pair with a case's own halves; and ASCII
+ * outside them, so that a range's octets begin and end at characters.
+ */
+const AROUND = { before: 'x\uD800', after: '\uDC00-0' } as const;
+
+/**
+ * Octets about a range: a continuation octet that begins no sequence before it, and one after it
+ * that would continue a sequence the range ends inside. A read of the larger octets from their
+ * start refuses what the range accepts, and one to their end accepts what it refuses.
+ */
+const AROUND_OCTETS = { before: Uint8Array.of(0x78, 0x80), after: Uint8Array.of(0xbf, 0x2d) };
+
+/** The integer option a case sets, which every case of the format sets. */
+function option(options: Options | undefined, name: string): number {
+  const value = options?.[name];
+  if (typeof value !== 'number') throw new TypeError(`the case sets no integer ${name}`);
+  return value;
+}
+
+/** The library's refusal in what a read threw: a `Utf8SyntaxError`, or an index's `RangeError`. */
+function refusalOf(thrown: unknown): PortRefusal | undefined {
+  if (thrown instanceof Utf8SyntaxError) {
+    return { kind: 'syntax', name: thrown.reason, caller: false, ...refusalFigures(thrown) };
+  }
+  // The hub's docs/surface.md reads a `RangeError` of an index or a code point as `OUT_OF_RANGE`.
+  if (thrown instanceof RangeError) {
+    return { kind: 'syntax', name: 'OUT_OF_RANGE', caller: false, ...refusalFigures(thrown) };
+  }
+  return undefined;
+}
+
+/** A refusal `utf8Refusal` answers, as data, with the figures it holds. */
+function answeredRefusal(answer: object): PortRefusal {
+  const reason: unknown = Reflect.get(answer, 'reason');
+  return {
+    kind: 'syntax',
+    name: typeof reason === 'string' ? reason : String(reason),
+    caller: false,
+    ...refusalFigures(answer),
+  };
+}
+
+/** The length of the maximal subpart a raising read's refusal holds, or 0 where it reads. */
+export function subpartOf(read: () => unknown): number {
+  try {
+    read();
+    return 0;
+  } catch (thrown) {
+    if (thrown instanceof Utf8SyntaxError) return thrown.length;
+    throw thrown;
+  }
+}
+
+/** The object of a format: its members, named for the functions they call, frozen. */
+function members(of: Readonly<Record<string, Member>>): object {
+  return Object.freeze({ ...of });
+}
+
+/** `fn` of a text whole, or of its range, `(text)` or `(text, from, to)`. */
+function plain(fn: (text: never, from?: number, to?: number) => unknown): Member {
+  const call = fn as (...args: unknown[]) => unknown;
+  return (text, from, to) =>
+    from === undefined ? recorded(call, text) : recorded(call, text, from, to);
+}
+
+/** `fn` of a text and the option last, `(text, last)` or `(text, from, to, last)`. */
+function withLast(fn: (...args: never) => unknown, last: () => number): Member {
+  const call = fn as (...args: unknown[]) => unknown;
+  return (text, from, to) =>
+    from === undefined ? recorded(call, text, last()) : recorded(call, text, from, to, last());
+}
+
+/**
+ * `fn` of a text and an index of its own unit, which a range's start moves (the README's
+ * Indexes): `(text, index)` or `(text, from, to, from + index)`.
+ */
+function unitIndexed(fn: (...args: never) => number, index: () => number): Member {
+  const call = fn as (...args: unknown[]) => number;
+  return (text, from, to) =>
+    from === undefined
+      ? recorded(call, text, index())
+      : recorded(call, text, from, to, (from as number) + index());
+}
+
+/**
+ * `fn` of a text and a code-point index, which counts from a range's start, answering an index of
+ * the text's own unit, which the range's start is taken from.
+ */
+function unitAnswered(fn: (...args: never) => number, codePoint: () => number): Member {
+  const call = fn as (...args: unknown[]) => number;
+  return (text, from, to) =>
+    from === undefined
+      ? recorded(call, text, codePoint())
+      : recorded(call, text, from, to, codePoint()) - (from as number);
+}
+
+/** A read of every case, the library refusing as it throws. */
+function read(name: string, more: Omit<ReadEntry, 'name' | 'kind'> = {}): ReadEntry {
+  return { name, kind: 'raising', ...more };
+}
+
+/** A format of `listing`, its object made of its option by `make`, asking `reads`. */
+function format(
+  factory: string,
+  listing: Listing,
+  reads: readonly ReadEntry[],
+  make: (options: Options | undefined) => Readonly<Record<string, Member>>,
+  more: Partial<FormatAdapter> = {},
+): FormatAdapter {
+  const required = reads.map((entry) => entry.name);
+  return {
+    listing,
+    factory,
+    factoryExported: false,
+    callerRefusals: false,
+    make: (options, caller) => {
+      if (caller) throw new TypeError(`${factory} takes no caller's refusal`);
+      return members(make(options));
+    },
+    refusesOptions: () => false,
+    reads,
+    refusal: refusalOf,
+    around: AROUND,
+    aroundOctets: AROUND_OCTETS,
+    // Each member calls the one function of the package it is named for.
+    moreRequired: () => required,
+    ...more,
+  };
+}
+
+const TEXT_ALONE = { readsOctets: false } as const;
+const OCTETS_ALONE = { readsStrings: false } as const;
+
+/** A code-points bound, of a text and of octets, or a UTF-8 bound, of a text alone. */
+function bound(
+  factory: string,
+  name: string,
+  fn: (...args: never) => boolean,
+  limit: 'max' | 'min',
+  more: Partial<FormatAdapter> = {},
+): FormatAdapter {
+  return format(
+    factory,
+    whether(limit),
+    [{ name, kind: 'whether' }],
+    (options) => ({ [name]: withLast(fn, () => option(options, limit)) }),
+    more,
+  );
+}
+
+/** Whether a step's case is asked of a range: where its index is within the case's text. */
+function withinText(c: HubCase): boolean {
+  const index = c.options?.index;
+  return typeof index === 'number' && index >= 0 && index <= (c.input?.length ?? 0);
+}
+
+/**
+ * A step forward, `(text, index)` or `(text, index, to)`, the range's start added to the index,
+ * and, where it answers an index, taken from its answer.
+ */
+function forward(
+  fn: (...args: never) => number,
+  index: () => number,
+  answersIndex: boolean,
+): Member {
+  const call = fn as (...args: unknown[]) => number;
+  return (text, from, to) => {
+    if (from === undefined) return recorded(call, text, index());
+    const start = from as number;
+    const answer = recorded(call, text, start + index(), to);
+    return answersIndex ? answer - start : answer;
+  };
+}
+
+/** A step back, `(text, index)` or `(text, from, index)`, as {@link forward}. */
+function backward(
+  fn: (...args: never) => number,
+  index: () => number,
+  answersIndex: boolean,
+): Member {
+  const call = fn as (...args: unknown[]) => number;
+  return (text, from) => {
+    if (from === undefined) return recorded(call, text, index());
+    const start = from as number;
+    const answer = recorded(call, text, start, start + index());
+    return answersIndex ? answer - start : answer;
+  };
+}
+
+/** A step, by the end of a range it takes; its cases asked of a range where the README says. */
+function step(
+  factory: string,
+  name: string,
+  fn: (...args: never) => number,
+  takes: 'from' | 'to',
+  answersIndex: boolean,
+): FormatAdapter {
+  const by = takes === 'to' ? forward : backward;
+  return format(
+    factory,
+    ofOption('index'),
+    [read(name, { takes })],
+    (options) => ({ [name]: by(fn, () => option(options, 'index'), answersIndex) }),
+    { ...TEXT_ALONE, rangedCase: withinText },
+  );
+}
+
+/** The library's refusal of UTF-8 octets, answered as data. */
+const UTF8_REFUSAL: ReadEntry = { name: 'utf8Refusal', kind: 'refusal', refusal: answeredRefusal };
+
+const FORMATS: Readonly<Record<string, FormatAdapter>> = {
+  'code-points': format('code-points', NO_OPTION, [read('codePointLength')], () => ({
+    codePointLength: plain(codePointLength),
+  })),
+  'utf16-units': format(
+    'utf16-units',
+    NO_OPTION,
+    [read('utf16Length')],
+    () => ({ utf16Length: plain(utf16Length) }),
+    OCTETS_ALONE,
+  ),
+  'utf8-octets': format(
+    'utf8-octets',
+    NO_OPTION,
+    [read('utf8Length')],
+    () => ({ utf8Length: plain(utf8Length) }),
+    TEXT_ALONE,
+  ),
+  'code-points-more-than': bound(
+    'code-points-more-than',
+    'isLongerThanCodePoints',
+    isLongerThanCodePoints,
+    'max',
+  ),
+  'code-points-fewer-than': bound(
+    'code-points-fewer-than',
+    'isShorterThanCodePoints',
+    isShorterThanCodePoints,
+    'min',
+  ),
+  'utf8-octets-more-than': bound(
+    'utf8-octets-more-than',
+    'isLongerThanUtf8Bytes',
+    isLongerThanUtf8Bytes,
+    'max',
+    TEXT_ALONE,
+  ),
+  'utf8-octets-fewer-than': bound(
+    'utf8-octets-fewer-than',
+    'isShorterThanUtf8Bytes',
+    isShorterThanUtf8Bytes,
+    'min',
+    TEXT_ALONE,
+  ),
+  'first-lone-surrogate': format(
+    'first-lone-surrogate',
+    NO_OPTION,
+    [
+      read('loneSurrogateIndex', {
+        // -1 is none, and any other answer an index of the text, as the case states one.
+        answer: (answer, index) => (answer === -1 ? {} : { index: index(answer as number) }),
+      }),
+    ],
+    () => ({ loneSurrogateIndex: plain(loneSurrogateIndex) }),
+    TEXT_ALONE,
+  ),
+  'utf8-text': format(
+    'utf8-text',
+    {
+      ...NO_OPTION,
+      reasons: { INVALID_START: true, INVALID_CONTINUATION: true, TRUNCATED: true },
+    },
+    [
+      read('decodeUtf8'),
+      // A check answers nothing of octets it accepts, and makes no text.
+      read('checkUtf8', { answer: (answer) => answer === undefined, expected: () => true }),
+      { name: 'isValidUtf8', kind: 'whether' },
+      UTF8_REFUSAL,
+    ],
+    () => ({
+      decodeUtf8: plain(decodeUtf8),
+      checkUtf8: plain(checkUtf8),
+      isValidUtf8: plain(isValidUtf8),
+      utf8Refusal: plain(utf8Refusal),
+    }),
+    OCTETS_ALONE,
+  ),
+  // The length of a refusal's maximal subpart, from each of the library's refusals: raised by a
+  // decode and by a check, and answered as data.
+  'utf8-maximal-subpart': format(
+    'utf8-maximal-subpart',
+    NO_OPTION,
+    [read('decodeUtf8'), read('checkUtf8'), read('utf8Refusal')],
+    () => {
+      const decode = plain(decodeUtf8);
+      const check = plain(checkUtf8);
+      const refusal = plain(utf8Refusal);
+      return {
+        decodeUtf8: (...args) => subpartOf(() => decode(...args)),
+        checkUtf8: (...args) => subpartOf(() => check(...args)),
+        utf8Refusal: (...args) => {
+          const answer = refusal(...args);
+          return answer === undefined ? 0 : (Reflect.get(answer as object, 'length') as unknown);
+        },
+      };
+    },
+    OCTETS_ALONE,
+  ),
+  quotation: format('quotation', NO_OPTION, [read('quote')], () => ({ quote: plain(quote) })),
+  escape: format('escape', NO_OPTION, [read('escape')], () => ({ escape: plain(escape) })),
+  'utf16-index-of-code-point': format(
+    'utf16-index-of-code-point',
+    ofOption('index'),
+    [read('utf16Index')],
+    (options) => ({ utf16Index: unitAnswered(utf16Index, () => option(options, 'index')) }),
+    TEXT_ALONE,
+  ),
+  'code-point-index-of-utf16': format(
+    'code-point-index-of-utf16',
+    ofOption('index'),
+    [read('codePointIndex')],
+    (options) => ({ codePointIndex: unitIndexed(codePointIndex, () => option(options, 'index')) }),
+    TEXT_ALONE,
+  ),
+  'octet-index-of-code-point': format(
+    'octet-index-of-code-point',
+    ofOption('index'),
+    [read('utf8Index')],
+    (options) => ({ utf8Index: unitAnswered(utf8Index, () => option(options, 'index')) }),
+    OCTETS_ALONE,
+  ),
+  'code-point-index-of-octet': format(
+    'code-point-index-of-octet',
+    ofOption('index'),
+    [read('codePointIndex')],
+    (options) => ({ codePointIndex: unitIndexed(codePointIndex, () => option(options, 'index')) }),
+    OCTETS_ALONE,
+  ),
+  // It reads no text: each case's input is the empty text, which no call is given. So it is asked
+  // once a case, of the string form alone.
+  'code-point-name': format(
+    'code-point-name',
+    ofOption('code_point'),
+    [read('codePointName', { ranged: false })],
+    (options) => {
+      const named = () => option(options, 'code_point');
+      return { codePointName: () => recorded(codePointName, named()) };
+    },
+    TEXT_ALONE,
+  ),
+  'code-point-at': step('code-point-at', 'codePointAt', codePointAt, 'to', false),
+  'next-code-point-index': step(
+    'next-code-point-index',
+    'nextCodePointIndex',
+    nextCodePointIndex,
+    'to',
+    true,
+  ),
+  'code-point-before': step('code-point-before', 'codePointBefore', codePointBefore, 'from', false),
+  'previous-code-point-index': step(
+    'previous-code-point-index',
+    'previousCodePointIndex',
+    previousCodePointIndex,
+    'from',
+    true,
+  ),
+};
+
+// ── the other ways octets are read ─────────────────────────────────────────────────────────
+
+/** Calls `run` on a host with no `TextDecoder`, so that a decode reads by the library's scan. */
+export function withoutDecoder<T>(run: () => T): T {
+  const held = Object.getOwnPropertyDescriptor(globalThis, 'TextDecoder');
+  Object.defineProperty(globalThis, 'TextDecoder', {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    return run();
+  } finally {
+    if (held === undefined) Reflect.deleteProperty(globalThis, 'TextDecoder');
+    else Object.defineProperty(globalThis, 'TextDecoder', held);
+  }
+}
+
+/**
+ * Octets copied into memory made by `make`, at the offset they stand at in their own buffer: a
+ * view keeps its offset, and a range its larger array.
+ */
+function copiedInto(
+  make: (length: number) => ArrayBufferLike,
+  view: (buffer: ArrayBufferLike, offset: number, length: number) => Uint8Array,
+): (octets: Uint8Array) => Uint8Array {
+  return (octets) => {
+    const buffer = make(octets.buffer.byteLength);
+    const out = view(buffer, octets.byteOffset, octets.length);
+    out.set(octets);
+    return out;
+  };
+}
+
+/** Octets in a Node `Buffer`, a `Uint8Array` of its own class. */
+export const inBuffer = copiedInto(
+  (length) => new ArrayBuffer(length),
+  (buffer, offset, length) => Buffer.from(buffer as ArrayBuffer, offset, length),
+);
+
+/** Octets in a view of a `SharedArrayBuffer`. */
+export const inSharedMemory = copiedInto(
+  (length) => new SharedArrayBuffer(length),
+  (buffer, offset, length) => new Uint8Array(buffer, offset, length),
+);
+
+/**
+ * `fa` asked another way, as a further object of its format: each member of each object it makes
+ * given its octets as `convert` makes them, a string as it is, and called inside `around`.
+ */
+export function asked(
+  fa: FormatAdapter,
+  factory: string,
+  convert: (octets: Uint8Array) => Uint8Array,
+  around: <T>(run: () => T) => T = (run) => run(),
+): FormatAdapter {
+  const { also: _also, ...one } = fa;
+  return {
+    ...one,
+    factory,
+    make: (options, caller) => {
+      const made = fa.make(options, caller);
+      const out: Record<string, Member> = {};
+      for (const name of Object.keys(made)) {
+        const member = Reflect.get(made, name) as Member;
+        out[name] = (text, ...rest) =>
+          around(() => member(text instanceof Uint8Array ? convert(text) : text, ...rest));
+      }
+      return Object.freeze(out);
+    },
+  };
+}
+
+/** The objects that answer `fa`'s format beside it, where it reads octets. */
+function others(fa: FormatAdapter): FormatAdapter {
+  if (fa.readsOctets === false) return fa;
+  return {
+    ...fa,
+    also: [
+      asked(fa, 'by the scan alone', (octets) => octets, withoutDecoder),
+      asked(fa, 'in a Buffer', inBuffer),
+      asked(fa, 'in shared memory', inSharedMemory),
+    ],
+  };
+}
+
+// ── the suite ───────────────────────────────────────────────────────────────────────────────
+
+/** The formats of the four steps, whose index counts UTF-16 units. */
+const STEPS = [
+  'code-point-at',
+  'code-point-before',
+  'next-code-point-index',
+  'previous-code-point-index',
+];
+
+/**
+ * How many times over the suite each entry point is asked, of each form of the text, and each
+ * function of the package through `recorded`: of the four objects of each format that reads
+ * octets together.
+ */
+const ASKED: Readonly<Record<string, number>> = {
+  checkUtf8: 30192,
+  'checkUtf8(UTF-8)': 2832,
+  'checkUtf8(a range of UTF-8)': 2832,
+  'checkUtf8(a range of octets)': 7232,
+  'checkUtf8(a view of UTF-8)': 2832,
+  'checkUtf8(a view of octets)': 7232,
+  'checkUtf8(octets)': 7232,
+  codePointAt: 740,
+  'codePointAt(a range of a string)': 352,
+  'codePointAt(string)': 388,
+  codePointBefore: 740,
+  'codePointBefore(a range of a string)': 352,
+  'codePointBefore(string)': 388,
+  codePointIndex: 5754,
+  'codePointIndex(UTF-8)': 908,
+  'codePointIndex(a range of UTF-8)': 908,
+  'codePointIndex(a range of a string)': 279,
+  'codePointIndex(a range of octets)': 824,
+  'codePointIndex(a view of UTF-8)': 908,
+  'codePointIndex(a view of octets)': 824,
+  'codePointIndex(octets)': 824,
+  'codePointIndex(string)': 279,
+  codePointLength: 19828,
+  'codePointLength(UTF-8)': 1572,
+  'codePointLength(a range of UTF-8)': 1572,
+  'codePointLength(a range of a string)': 2132,
+  'codePointLength(a range of octets)': 3616,
+  'codePointLength(a view of UTF-8)': 1572,
+  'codePointLength(a view of octets)': 3616,
+  'codePointLength(octets)': 3616,
+  'codePointLength(string)': 2132,
+  codePointName: 33,
+  'codePointName(string)': 33,
+  decodeUtf8: 30192,
+  'decodeUtf8(UTF-8)': 2832,
+  'decodeUtf8(a range of UTF-8)': 2832,
+  'decodeUtf8(a range of octets)': 7232,
+  'decodeUtf8(a view of UTF-8)': 2832,
+  'decodeUtf8(a view of octets)': 7232,
+  'decodeUtf8(octets)': 7232,
+  escape: 4688,
+  'escape(UTF-8)': 756,
+  'escape(a range of UTF-8)': 756,
+  'escape(a range of a string)': 940,
+  'escape(a range of octets)': 180,
+  'escape(a view of UTF-8)': 756,
+  'escape(a view of octets)': 180,
+  'escape(octets)': 180,
+  'escape(string)': 940,
+  isLongerThanCodePoints: 12024,
+  'isLongerThanCodePoints(UTF-8)': 1496,
+  'isLongerThanCodePoints(a range of UTF-8)': 1496,
+  'isLongerThanCodePoints(a range of a string)': 2364,
+  'isLongerThanCodePoints(a range of octets)': 936,
+  'isLongerThanCodePoints(a view of UTF-8)': 1496,
+  'isLongerThanCodePoints(a view of octets)': 936,
+  'isLongerThanCodePoints(octets)': 936,
+  'isLongerThanCodePoints(string)': 2364,
+  isLongerThanUtf8Bytes: 868,
+  'isLongerThanUtf8Bytes(a range of a string)': 434,
+  'isLongerThanUtf8Bytes(string)': 434,
+  isShorterThanCodePoints: 12024,
+  'isShorterThanCodePoints(UTF-8)': 1496,
+  'isShorterThanCodePoints(a range of UTF-8)': 1496,
+  'isShorterThanCodePoints(a range of a string)': 2364,
+  'isShorterThanCodePoints(a range of octets)': 936,
+  'isShorterThanCodePoints(a view of UTF-8)': 1496,
+  'isShorterThanCodePoints(a view of octets)': 936,
+  'isShorterThanCodePoints(octets)': 936,
+  'isShorterThanCodePoints(string)': 2364,
+  isShorterThanUtf8Bytes: 868,
+  'isShorterThanUtf8Bytes(a range of a string)': 434,
+  'isShorterThanUtf8Bytes(string)': 434,
+  isValidUtf8: 15864,
+  'isValidUtf8(UTF-8)': 1672,
+  'isValidUtf8(a range of UTF-8)': 1672,
+  'isValidUtf8(a range of octets)': 3616,
+  'isValidUtf8(a view of UTF-8)': 1672,
+  'isValidUtf8(a view of octets)': 3616,
+  'isValidUtf8(octets)': 3616,
+  loneSurrogateIndex: 486,
+  'loneSurrogateIndex(a range of a string)': 243,
+  'loneSurrogateIndex(string)': 243,
+  nextCodePointIndex: 740,
+  'nextCodePointIndex(a range of a string)': 352,
+  'nextCodePointIndex(string)': 388,
+  previousCodePointIndex: 740,
+  'previousCodePointIndex(a range of a string)': 352,
+  'previousCodePointIndex(string)': 388,
+  quote: 5084,
+  'quote(UTF-8)': 816,
+  'quote(a range of UTF-8)': 816,
+  'quote(a range of a string)': 1036,
+  'quote(a range of octets)': 188,
+  'quote(a view of UTF-8)': 816,
+  'quote(a view of octets)': 188,
+  'quote(octets)': 188,
+  'quote(string)': 1036,
+  utf16Index: 490,
+  'utf16Index(a range of a string)': 245,
+  'utf16Index(string)': 245,
+  utf16Length: 15576,
+  'utf16Length(UTF-8)': 1576,
+  'utf16Length(a range of UTF-8)': 1576,
+  'utf16Length(a range of octets)': 3616,
+  'utf16Length(a view of UTF-8)': 1576,
+  'utf16Length(a view of octets)': 3616,
+  'utf16Length(octets)': 3616,
+  utf8Index: 3264,
+  'utf8Index(UTF-8)': 460,
+  'utf8Index(a range of UTF-8)': 460,
+  'utf8Index(a range of octets)': 628,
+  'utf8Index(a view of UTF-8)': 460,
+  'utf8Index(a view of octets)': 628,
+  'utf8Index(octets)': 628,
+  utf8Length: 246,
+  'utf8Length(a range of a string)': 123,
+  'utf8Length(string)': 123,
+  utf8Refusal: 30192,
+  'utf8Refusal(UTF-8)': 2832,
+  'utf8Refusal(a range of UTF-8)': 2832,
+  'utf8Refusal(a range of octets)': 7232,
+  'utf8Refusal(a view of UTF-8)': 2832,
+  'utf8Refusal(a view of octets)': 7232,
+  'utf8Refusal(octets)': 7232,
+};
+
+/** What the suite comes to at the pinned commit. It changes with the pin. */
+export const COUNTS: Counts = { run: 11535, skipped: {}, asked: ASKED };
+
+/** The package's exports the reader does not ask, each with why. */
+const EXPORTS: PackageExports = {
+  index: PACKAGE,
+  setAside: {
+    Utf8SyntaxError:
+      "the class of the library's refusal of UTF-8, which the adapter's refusal reads; " +
+      'its making from a refusal, its message among it, is asked by test/utf8.test.ts and ' +
+      'test/no-input.test.ts',
+  },
+};
+
+/** The adapter of ltr8-unicode-units. */
+export function unitsAdapter(
+  formats: Readonly<Record<string, FormatAdapter>> = FORMATS,
+  counts: Counts = COUNTS,
+): Adapter {
+  return {
+    hub: 'ltr8-unicode-units',
+    exports: EXPORTS,
+    formats: Object.fromEntries(Object.entries(formats).map(([n, fa]) => [n, others(fa)])),
+    // The hub's own three, as its README states what marks each. This port lacks none of them.
+    own: {
+      utf16_steps: (c: HubCase) => STEPS.includes(c.format),
+      first_lone_surrogate: (c: HubCase) => c.format === 'first-lone-surrogate',
+      negative_options: (c: HubCase) =>
+        Object.values(c.options ?? {}).some(
+          (value: Json) => typeof value === 'number' && value < 0,
+        ),
+    },
+    counts,
+  };
+}
+
+export { FORMATS, type Member, type Text };
