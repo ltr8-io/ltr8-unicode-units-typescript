@@ -778,7 +778,7 @@ export function unitsAdapter(
     },
     counts,
     // The commit of the hub these figures are of, which scripts/fetch-references.sh fetches.
-    pin: '195eab50b2a9999924897df7163e83c03512afcb',
+    pin: '65c48a5653f777293b31538ae160e00899454d0b',
     // A Utf8SyntaxError's class name and reason, and its index and the length of its maximal
     // subpart. A RangeError of an index holds no field of its own.
     refusalFields: { name: 'name', reason: 'name', index: 'figure', length: 'figure' },
