@@ -66,6 +66,8 @@ the hub is an object the adapter makes of the case's option. Each member of that
 for the package function it calls, and calls it through the reader's recorder. A format that reads
 octets is asked through the host's decoder and again through the scan alone, with no
 `TextDecoder`, and each of a `Uint8Array`, of a `Buffer` and of a view of a `SharedArrayBuffer`.
+The port's test holds what each format reads to the `Reads` column of the README's table of the
+formats, the hub's own section, which the shared reader does not read.
 The reader finds the hub where `LTR8_HUB_UNICODE_UNITS` names a checkout, or in the directory
 `LTR8_HUBS` names, or in `.references/hubs/`, or beside this repository. **A hub that is not
 found fails where `LTR8_REQUIRE_HUB_VECTORS` is set**, as CI and the release set it, and is skipped

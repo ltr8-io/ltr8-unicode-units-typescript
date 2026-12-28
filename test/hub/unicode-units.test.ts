@@ -33,6 +33,7 @@ import {
   inBuffer,
   inSharedMemory,
   nameDifferences,
+  readsFaults,
   subpartOf,
   type Member,
   unitsAdapter,
@@ -356,12 +357,15 @@ describe.skipIf(HUB === undefined)('the further objects of a format that reads o
   it('give a Buffer and a view of shared memory, of the same octets at the same place', () => {
     const larger = Uint8Array.of(1, 2, 3, 4, 5);
     const view = larger.subarray(1, 4);
-    const buffer = inBuffer(view);
-    expect(Buffer.isBuffer(buffer)).toBe(true);
-    expect([buffer.byteOffset, [...buffer]]).toEqual([1, [2, 3, 4]]);
-    const shared = inSharedMemory(view);
-    expect(shared.buffer).toBeInstanceOf(SharedArrayBuffer);
-    expect([shared.byteOffset, [...shared]]).toEqual([1, [2, 3, 4]]);
+    for (const made of [inBuffer(view), inSharedMemory(view)]) {
+      expect([made.byteOffset, [...made], [...new Uint8Array(made.buffer)]]).toEqual([
+        1,
+        [2, 3, 4],
+        [1, 2, 3, 4, 5],
+      ]);
+    }
+    expect(Buffer.isBuffer(inBuffer(view))).toBe(true);
+    expect(inSharedMemory(view).buffer).toBeInstanceOf(SharedArrayBuffer);
   });
 
   it('are made for each format that reads octets: the scan alone, a Buffer, shared memory', () => {
@@ -396,13 +400,18 @@ describe.skipIf(HUB === undefined)('the further objects of a format that reads o
           name,
         ).toEqual(octets ? ['a Buffer', 'a view of shared memory'] : []);
       }
-      const larger = Uint8Array.of(1, 2, 3, 4, 5).subarray(1, 4);
-      const [buffer, shared] = (fa.octetForms ?? []).map((form) => form.make(larger));
+      const [buffer, shared] = (fa.octetForms ?? []).map((form) => form.make(Uint8Array.of(2, 3)));
       if (octets) {
         expect(Buffer.isBuffer(buffer), name).toBe(true);
         expect((shared as Uint8Array).buffer, name).toBeInstanceOf(SharedArrayBuffer);
+        // Each a view of the two octets among the octets about a range, which are no UTF-8.
         for (const made of [buffer, shared] as Uint8Array[]) {
-          expect([made.byteOffset, [...made]], name).toEqual([1, [2, 3, 4]]);
+          const whole = [...new Uint8Array(made.buffer)];
+          expect([made.byteOffset, [...made], whole], name).toEqual([
+            2,
+            [2, 3],
+            [0x78, 0x80, 2, 3, 0xbf, 0x2d],
+          ]);
         }
       }
       seen.length = 0;
@@ -476,6 +485,43 @@ function section(text: string, heading: string): string {
   const end = text.indexOf('\n## ', start + 1);
   return text.slice(start + 1, end + 1);
 }
+
+describe.skipIf(HUB === undefined)("the README's table of the formats", () => {
+  const readme = () =>
+    'directory' in SUITE ? readFileSync(join(SUITE.directory, 'README.md'), 'utf8') : '';
+  const formats = unitsAdapter().formats;
+  const row =
+    '| `utf16-units` | How many UTF-16 units are in the text octets decode to | octets alone |';
+
+  it('says each format reads what the adapter asks it of', () => {
+    expect(readsFaults(readme(), formats)).toEqual([]);
+  });
+
+  it('faults a format read otherwise, unnamed, named twice, or in other words', () => {
+    const text = readme();
+    expect(text).toContain(row);
+    for (const edit of [
+      row.replace('octets alone', 'a text, and octets'),
+      row.replace('octets alone', 'a text alone'),
+      row.replace('octets alone', 'octets only'),
+      '',
+      `${row}\n${row}`,
+      `${row}\n| \`utf32-units\` | How many UTF-32 units | a text alone |`,
+    ]) {
+      expect(readsFaults(text.replace(row, edit), formats), edit).not.toEqual([]);
+    }
+    const name = formats['code-point-name'];
+    const units = formats['utf16-units'];
+    if (name === undefined || units === undefined) throw new Error('the adapter lacks a format');
+    for (const changed of [
+      { 'utf16-units': { ...units, readsStrings: true } },
+      { 'utf16-units': { ...units, readsOctets: false } },
+      { 'code-point-name': { ...name, listing: { ...name.listing, readsText: true } } },
+    ]) {
+      expect(readsFaults(text, { ...formats, ...changed })).not.toEqual([]);
+    }
+  });
+});
 
 describe.skipIf(HUB === undefined)("the hub's README, planted", () => {
   const SECTIONS = [

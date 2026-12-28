@@ -502,8 +502,8 @@ export function withoutDecoder<T>(run: () => T): T {
 }
 
 /**
- * Octets copied into memory made by `make`, at the offset they stand at in their own buffer: a
- * view keeps its offset, and a range its larger array.
+ * Octets copied into memory made by `make`, with the buffer they are a view of: a view keeps its
+ * offset and the octets about it, and a range its larger array.
  */
 function copiedInto(
   make: (length: number) => ArrayBufferLike,
@@ -511,9 +511,9 @@ function copiedInto(
 ): (octets: Uint8Array) => Uint8Array {
   return (octets) => {
     const buffer = make(octets.buffer.byteLength);
-    const out = view(buffer, octets.byteOffset, octets.length);
-    out.set(octets);
-    return out;
+    // The whole of the buffer the octets are a view of, so that the octets about them come too.
+    new Uint8Array(buffer).set(new Uint8Array(octets.buffer, 0, octets.buffer.byteLength));
+    return view(buffer, octets.byteOffset, octets.length);
   };
 }
 
@@ -557,12 +557,25 @@ export function asked(
 }
 
 /**
+ * A view of `octets` among the octets about a range, which are no UTF-8, so that a read of a
+ * `Buffer` or of shared memory past the view is seen as a read of a view of a `Uint8Array` is.
+ */
+export function amongOctets(octets: Uint8Array): Uint8Array {
+  const { before, after } = AROUND_OCTETS;
+  const among = Uint8Array.from([...before, ...octets, ...after]);
+  return among.subarray(before.length, before.length + octets.length);
+}
+
+/**
  * The host's other forms of octets, each asked of every read of octets as a `Uint8Array` is, at
  * the offset the octets stand at in their buffer.
  */
 const OCTET_FORMS = [
-  { name: 'a Buffer', make: (octets: Uint8Array) => inBuffer(octets) },
-  { name: 'a view of shared memory', make: (octets: Uint8Array) => inSharedMemory(octets) },
+  { name: 'a Buffer', make: (octets: Uint8Array) => inBuffer(amongOctets(octets)) },
+  {
+    name: 'a view of shared memory',
+    make: (octets: Uint8Array) => inSharedMemory(amongOctets(octets)),
+  },
 ];
 
 /**
@@ -576,6 +589,73 @@ function others(fa: FormatAdapter): FormatAdapter {
     ...forms,
     also: [asked(forms, 'by the scan alone', (octets) => octets, withoutDecoder)],
   };
+}
+
+// ── what the README says each format reads ─────────────────────────────────────────────
+
+/** The words of the README's `Reads` column, and what a format of each reads. */
+const READS: Readonly<Record<string, { strings: boolean; octets: boolean; text: boolean }>> = {
+  'a text, and octets': { strings: true, octets: true, text: true },
+  'a text alone': { strings: true, octets: false, text: true },
+  'octets alone': { strings: false, octets: true, text: true },
+  'no text: the option alone': { strings: false, octets: false, text: false },
+};
+
+/**
+ * Where the adapter's formats read otherwise than the `Reads` column of the README's table of
+ * the formats says, and each format the table and the adapter do not both name. The column is
+ * this hub's own section, which the shared reader does not read.
+ */
+export function readsFaults(
+  readme: string,
+  formats: Readonly<Record<string, FormatAdapter>>,
+): string[] {
+  const lines = readme.split('\n');
+  const start = lines.indexOf('## The formats');
+  if (start < 0) return ['the README has no section The formats'];
+  const end = lines.findIndex((line, i) => i > start && line.startsWith('## '));
+  const rows = lines
+    .slice(start + 1, end < 0 ? undefined : end)
+    .filter((line) => line.startsWith('| `'))
+    .map((line) => line.split('|').map((cell) => cell.trim()));
+  const out: string[] = [];
+  const tabled = new Set<string>();
+  for (const cells of rows) {
+    const name = (cells[1] ?? '').replace(/^`|`$/gu, '');
+    const words = cells[3] ?? '';
+    if (tabled.has(name)) out.push(`the README's table of the formats names ${name} twice`);
+    tabled.add(name);
+    const fa = formats[name];
+    if (fa === undefined) {
+      out.push(`the README's table of the formats names ${name}, which the adapter has not`);
+      continue;
+    }
+    const reads = READS[words];
+    if (reads === undefined) {
+      out.push(`the README says ${name} reads "${words}", which the adapter does not read`);
+      continue;
+    }
+    const held = {
+      strings: fa.readsStrings !== false && fa.listing.readsText !== false,
+      octets: fa.readsOctets !== false && fa.listing.readsText !== false,
+      text: fa.listing.readsText !== false,
+    };
+    if (
+      held.strings !== reads.strings ||
+      held.octets !== reads.octets ||
+      held.text !== reads.text
+    ) {
+      out.push(
+        `the README says ${name} reads ${words}, and the adapter reads ` +
+          `${held.text ? '' : 'no text: '}strings ${String(held.strings)}, ` +
+          `octets ${String(held.octets)}`,
+      );
+    }
+  }
+  for (const name of Object.keys(formats)) {
+    if (!tabled.has(name)) out.push(`the README's table of the formats does not name ${name}`);
+  }
+  return out;
 }
 
 // ── the suite ───────────────────────────────────────────────────────────────────────────────
