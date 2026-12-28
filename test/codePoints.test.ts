@@ -10,6 +10,28 @@ import {
 } from '../src/index.js';
 import { isHighSurrogate, isLowSurrogate, isSurrogate } from '../src/sequences.js';
 import { isLoneSurrogateAt } from '../src/utf16.js';
+import { walk, WalkFault } from './hub/suite.js';
+
+type Step = (text: string, index: number) => number;
+
+/**
+ * The code points of `text` from its start, each its start and end, by `next`: the walk ends
+ * whatever `next` answers.
+ */
+function forwardsOf(text: string, next: Step) {
+  return walk(0, text.length, (at) => ({ start: at, end: next(text, at) }));
+}
+
+/**
+ * The code points of `text` from its end, by `previous`, each as its start and end: the walk is
+ * of the distances from the end, so that it ends as {@link forwardsOf} does.
+ */
+function backwardsOf(text: string, previous: Step) {
+  const end = text.length;
+  return walk(0, end, (back) => ({ start: back, end: end - previous(text, end - back) })).map(
+    (p) => ({ start: end - p.end, end: end - p.start }),
+  );
+}
 
 describe('surrogates and scalar values', () => {
   it('names each half by its range', () => {
@@ -127,16 +149,24 @@ describe('reading and stepping by code points', () => {
   });
 
   it('walks every code point forwards and back, a lone surrogate one', () => {
-    const forwards: number[] = [];
-    for (let i = 0; i < TEXT.length; i = nextCodePointIndex(TEXT, i)) {
-      forwards.push(codePointAt(TEXT, i));
-    }
-    const backwards: number[] = [];
-    for (let i = TEXT.length; i > 0; i = previousCodePointIndex(TEXT, i)) {
-      backwards.push(codePointBefore(TEXT, i));
-    }
+    const forwards = forwardsOf(TEXT, nextCodePointIndex).map((p) => codePointAt(TEXT, p.start));
+    const backwards = backwardsOf(TEXT, previousCodePointIndex).map((p) =>
+      codePointBefore(TEXT, p.end),
+    );
     expect(forwards).toEqual([0x61, 0x1f600, 0xdc00, 0xd800]);
     expect(backwards).toEqual([...forwards].reverse());
+  });
+
+  it('ends a walk whose step answers an index that would keep it going', () => {
+    // A step that stays, steps back, or steps past the end is the library's fault, and ends it.
+    for (const next of [(_t: string, i: number) => i, (_t: string, i: number) => i - 1]) {
+      expect(() => forwardsOf(TEXT, next)).toThrow(WalkFault);
+      expect(() => backwardsOf(TEXT, (_t, i) => TEXT.length - next(TEXT, TEXT.length - i))).toThrow(
+        WalkFault,
+      );
+    }
+    expect(() => forwardsOf(TEXT, () => TEXT.length + 1)).toThrow(WalkFault);
+    expect(() => backwardsOf(TEXT, () => -1)).toThrow(WalkFault);
   });
 
   it('refuses an index it cannot read from, saying which', () => {
